@@ -11,6 +11,8 @@
 
 ## Architect simulations (unreleased)
 
+- [x] Route connected drafts to Sol and reviews to Astra when available, preferring discovered High variants.
+
 - [x] Review two-land opening hands against actual early spell costs and consider affordable tempo upgrades across commanders.
 
 - [x] Primary Architect workflow, separate B3/B4 validation and individual TXT export.

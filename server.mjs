@@ -173,7 +173,7 @@ const server=http.createServer(async(req,res)=>{
     const optimizeBudget=p.mode==='builder'&&!p.revisionRequest&&!p.revisionDeck;
     res.on('close',()=>{if(!res.writableEnded)architect.cancel();});
     try{
-     return json(res,await architect.run({prompt:request.prompt,maxRepairs:p.mode==='builder'?0:2,
+     return json(res,await architect.run({prompt:request.prompt,review:p.mode==="upgrader"||Boolean(p.revisionDeck),maxRepairs:p.mode==='builder'?0:2,
       validate:async raw=>{
        const snapshot=(await getSpellbookSnapshot({localOnly:true})).snapshot;
        return validateForPlayer(p,raw,x,{optimizeBudget,repairUnavailable:true,snapshot});

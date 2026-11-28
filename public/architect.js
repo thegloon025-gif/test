@@ -20,7 +20,7 @@ panel.innerHTML = `<h2>Generative AI Architect</h2>
 <label>Preferences<textarea id="ai-preferences" rows="2" maxlength="1500"></textarea></label>
 <label>Exclude strategies<textarea id="ai-exclusions" rows="2" maxlength="2000"></textarea></label>
 <label id="ai-builder-bracket-field" hidden>Bracket to inspect or import<select id="ai-builder-bracket"><option value="3">Bracket 3</option><option value="4">Bracket 4</option></select></label>
-<label><input id="ai-auto-pass" type="checkbox"> Automatically request one AI revision after simulating the first deck</label>
+<label><input id="ai-auto-pass" type="checkbox" checked> Automatically request one AI revision after simulating the first deck</label>
 <button id="ai-run" type="button" class="primary" disabled>Generate with AI Architect</button>
 <button id="ai-cancel" type="button">Cancel AI job</button>
 <p id="ai-message" role="status"></p><div id="ai-bracket-results" class="architect-actions"></div>
@@ -110,11 +110,12 @@ async function status() {
   if (x.models?.length) {
     const selected = $("ai-model").value;
     $("ai-model").replaceChildren(
+      new Option("Automatic · Sol draft / Astra review", "auto"),
       ...x.models.map((m) => new Option(m.displayName, m.slug)),
     );
-    $("ai-model").value = x.models.some((m) => m.slug === selected)
+    $("ai-model").value = selected === "auto" || x.models.some((m) => m.slug === selected)
       ? selected
-      : x.selectedModel || x.models[0].slug;
+      : x.selectedModel || "auto";
   }
   return x;
 }
@@ -527,6 +528,7 @@ $("ai-models").onclick = () =>
   action(async () => {
     const x = await post("models", {});
     $("ai-model").replaceChildren(
+      new Option("Automatic · Sol draft / Astra review", "auto"),
       ...x.models.map((m) => new Option(m.displayName, m.slug)),
     );
   });

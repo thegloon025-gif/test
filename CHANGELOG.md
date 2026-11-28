@@ -1,3 +1,7 @@
+## 1.2.6 — Connected Architect model defaults
+
+- Automatically prefer discovered Sol models for drafts and Astra models for upgrades and revisions. Enable the first validated deck’s review by default. Started requests record the actual model in local history. Reasoning effort follows the connected SDK default.
+
 ## 1.2.5 — Opening mana and tapped lands
 
 - Architect builds consider affordable land swaps even at the ceiling when a swap opens a turn-one or turn-two printed cost in the deck. The targeted pass retains source colors, land types and supported packages.

@@ -449,3 +449,24 @@ test("cancelling during SDK setup prevents the browser from opening later", asyn
   assert.equal(invoked,0);
   assert.equal((await ctrl.status()).connecting,false);
 });
+
+test("automatic routing selects only discovered model slugs", async () => {
+  const {automaticModel} = await import("../src/planOnly.mjs");
+  const models = ["other", "gpt-sol", "gpt-astra"].map(slug => ({slug, displayName: slug}));
+  assert.equal(automaticModel(models), "gpt-sol");
+  assert.equal(automaticModel(models, true), "gpt-astra");
+  assert.equal(automaticModel(models.slice(0,2), true), "gpt-sol");
+  assert.equal(automaticModel(models.slice(0,1)), "other");
+});
+
+test("automatic draft and review send the discovered models and count each request", async () => {
+  const models = ["sol", "sol-high", "astra"].map(slug => ({slug, displayName: slug}));
+  const f = await fixture({listModels: async () => models});
+  await f.c.signIn({directUseAuthorized:true});
+  await f.c.discover();
+  await f.c.configure({...config, model:"auto"});
+  for (const review of [false,true])
+    await f.c.run({prompt:"deck",review,validate:()=>({valid:true})});
+  assert.deepEqual(f.calls.map(call=>call.model), ["sol-high","astra"]);
+  assert.equal((await f.c.status()).requestsToday, 2);
+});
