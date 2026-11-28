@@ -118,13 +118,17 @@ test("Architect prompts distinguish the target, allowed euros and absolute ceili
     assert.equal(payload.tolerance,expected);
   }
 });
-test("model recommendations are previews, not accepted edits; original is immutable", () => {
+test("upgrader exports a validated combined list while preserving its source", () => {
   const before = JSON.stringify(catalog),
     raw = JSON.stringify({ packages: [{ cuts: ["Slow"], adds: ["Fast"] }] });
   const x = validateArchitectResult(upgrade, raw, catalog);
   assert.equal(x.valid, true);
   assert.equal(x.preview.budget.grossPurchaseCost, 4);
-  assert.equal(x.deck, undefined);
+  assert.match(x.archidektImport,/^1x Fast$/m);
+  assert.doesNotMatch(x.archidektImport,/^1x Slow$/m);
+  assert.equal(x.deck.split("\n").length,100);
+  assert.match(upgrade.text,/Slow/);
+  assert.equal(validateArchitectResult({...upgrade,locked:["Slow"]},raw,catalog).valid,false);
   assert.equal(JSON.stringify(catalog), before);
   assert.equal(
     validateArchitectResult({ ...upgrade, budget: 0 }, raw, catalog).valid,

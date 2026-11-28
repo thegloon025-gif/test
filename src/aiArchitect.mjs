@@ -495,6 +495,8 @@ export function validateArchitectResult(p, raw, catalog, variants = [], {optimiz
       mode: "upgrader",
       packages,
       proposalIds: ids,
+      deck: combined.proposed.deck,
+      archidektImport: archidektTextExport(combined.proposed.deck),
       originalValue: review.original.value,
       preview: {
         value: combined.proposed.value,
@@ -502,7 +504,7 @@ export function validateArchitectResult(p, raw, catalog, variants = [], {optimiz
         changes: combined.analysis.changes,
       },
       warning:
-        "Combined preview validated, not accepted. Review each package in the Upgrader; original preserved. GPT advice is not strength evidence.",
+        "Upgraded list ready to export. Your original list is preserved.",
     };
   } catch (e) {
     return issues([e.message]);

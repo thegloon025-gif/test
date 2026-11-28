@@ -1,3 +1,7 @@
+## 1.2.7 — One-click connected upgrades
+
+- Run the connected Architect directly from the Upgrader and export its combined, locally validated result. Per-package review and the original input remain available.
+
 ## 1.2.6 — Connected Architect model defaults
 
 - Automatically prefer discovered Sol models for drafts and Astra models for upgrades and revisions. Enable the first validated deck’s review by default. Started requests record the actual model in local history. Reasoning effort follows the connected SDK default.

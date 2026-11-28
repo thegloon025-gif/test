@@ -439,12 +439,17 @@ function show(x) {
   validated = x.valid ? x : null;
   $("ai-review").disabled = !x.valid || x.mode !== "upgrader";
   $("ai-library").disabled = !x.valid || x.mode !== "builder";
-  $("ai-download").disabled = !x.valid || x.mode !== "builder";
-  $("ai-simulate").disabled = $("ai-download").disabled;
+  $("ai-download").disabled = !x.valid || !x.archidektImport;
+  $("ai-simulate").disabled = !x.valid || x.mode !== "builder";
   $("ai-message").textContent = x.valid
     ? x.warning ||
       "Locally validated advisory result. No changes accepted automatically."
     : (x.issues || ["Validation failed"]).join("\n");
+  if(x.valid && x.mode === "upgrader"){
+    const applied = x.packages.map(p => p.cuts.join(" + ") + " → " + p.adds.join(" + ")).join(" · ");
+    $("ai-message").textContent = "Upgraded deck ready · " + applied + " · New purchases €" +
+      x.preview.budget.grossPurchaseCost.toFixed(2) + ". Use Export Archidekt TXT below.";
+  }
   const review = x.functionalReview;
   $("ai-functional-review").textContent = review
     ? [
@@ -634,6 +639,16 @@ $("ai-upgrade-pass").onclick = () => action(async () => {
   try{await requestRevision();}
   finally{running=false;}
 });
+$("up-auto").onclick = () => {
+  $("ai-mode").value = "upgrader";
+  updateArchitectBracket();
+  if ($("ai-run").disabled) {
+    $("up-status").textContent = "Connected AI is unavailable. " + $("ai-status").textContent;
+    return;
+  }
+  $("chatgpt-architect").scrollIntoView();
+  $("ai-run").click();
+};
 $("ai-run").onclick = () => action(async () => {
   if(running)return;
   const p=params(), rev=revision, autoPass=$("ai-auto-pass").checked;
@@ -671,7 +686,7 @@ $("ai-run").onclick = () => action(async () => {
         errors.push("B"+bracket+" · "+(x.issues||["Validation failed."]).join(" | "));
         continue;
       }
-      if(x.mode==="upgrader"){show(x);return;}
+      if(x.mode==="upgrader"){buildSettings=settings;show(x);$("ai-download").scrollIntoView({block:"center"});return;}
       bracketResults.set(bracket,{deck:x,settings});
     }
     if(brackets.length>1){
@@ -715,7 +730,7 @@ $("ai-import").onclick = () =>
     const x = await post("import", { ...settings, result: rawResult, optimizeBudget, repairUnavailable:optimizeBudget });
     if (rev === revision) {
       if(x.valid&&x.mode==="builder")await showBuilt(x,settings);
-      else show(x);
+      else {buildSettings=settings;show(x);}
     }
   });
 $("ai-review").onclick = () => {
@@ -734,12 +749,14 @@ $("ai-library").onclick=()=>{
 };
 $("ai-download").onclick = () =>
   action(async () => {
-    if (!validated || validated.mode !== "builder" || labResult?.original.bracketIssue) return;
+    if (!validated || (validated.mode === "builder" && labResult?.original.bracketIssue)) return;
+    const source = validated;
     const settings = buildSettings;
     const x = await post("import", {
       ...settings,
-      result: JSON.stringify({ deck: validated.deck }),
+      result: JSON.stringify(source.mode === "upgrader" ? {packages:source.packages} : {deck:source.deck}),
     });
+    if (source !== validated) return;
     if (!x.valid){show(x);return;}
     const url = URL.createObjectURL(
         new Blob([x.archidektImport + "\n"], { type: "text/plain;charset=utf-8" }),

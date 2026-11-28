@@ -1,5 +1,7 @@
 ## Single-commander deck library
 
+- [x] One-click connected Upgrader with a combined Archidekt export.
+
 - [x] Persistent deck versions, branched upgrade budgets and role and win-path comparisons.
 - [x] Local CSV inventory with reservations, collection-aware purchase costs and budget search.
 - [x] Local bracket conflict explanations, reviewable swaps and four-turn opening-hand practice.
