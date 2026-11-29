@@ -1,3 +1,4 @@
+import {commanderDirections} from './src/commanderDirections.mjs';
 import {playerStore} from './src/playerStore.mjs';
 import {playerAction} from './src/playerLibrary.mjs';
 import {canonicalDeck} from './src/playerDecks.mjs';
@@ -320,8 +321,11 @@ const server=http.createServer(async(req,res)=>{
   }
   if(req.method==='GET'&&url.pathname==='/api/commanders'){
    const q=(url.searchParams.get('q')||'').trim();if(q.length<2)return json(res,[]);
-   if(state.cards.length){const ss=q.toLowerCase();return json(res,state.cards.filter(c=>isCommander(c)&&c.name.toLowerCase().includes(ss)).slice(0,30).map(c=>({id:c.id,name:c.name,image_url:c.image_url,color_identity:c.color_identity,price:c.prices?.eur})));}
-   const found=await remoteCommanders(q);return json(res,found.map(c=>({id:c.id,name:c.name,image_url:c.image_url,color_identity:c.color_identity,price:c.prices?.eur}))); 
+   const matches=state.cards.length
+    ? state.cards.filter(c=>isCommander(c)&&c.name.toLowerCase().includes(q.toLowerCase())).slice(0,30)
+    : await remoteCommanders(q);
+   return json(res,matches.map(c=>({id:c.id,name:c.name,image_url:c.image_url,color_identity:c.color_identity,
+    strategies:commanderDirections(c),price:c.prices?.eur})));
   }
   if(req.method==='POST'&&url.pathname==='/api/generate'){
    if(!state.cards.length)throw Error('Please update the Scryfall catalog before generating a deck.');

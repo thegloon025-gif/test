@@ -67,6 +67,7 @@ function selectCommander(card){
  $('selected').hidden=false;
  $('results').replaceChildren();
  $('search').value=card.name;
+ window.dispatchEvent(new CustomEvent('commander-selected',{detail:card}));
  notice('');
  status();
  refreshCommunityBuildOptions();

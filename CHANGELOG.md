@@ -1,3 +1,7 @@
+## 1.2.9 — Explore commander strategies
+
+- Selecting a commander surfaces optional play patterns in AI Architect. Each suggestion describes the plan and carries into the build alongside free-text preferences.
+
 ## 1.2.8 — Commander-specific functional analysis
 
 - Retrieve candidates from printed commander interactions, validate explicit land and card constraints, separate collection credits from gross value, and compare seeded mana development across a chosen turn horizon. See [functional deckbuilding](docs/FUNCTIONAL_DECKBUILDING.md) for scope and reproduction.

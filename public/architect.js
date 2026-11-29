@@ -16,6 +16,7 @@ const panel = document.createElement("section");
 panel.className = "panel";
 panel.id = "chatgpt-architect";
 panel.innerHTML = `<h2>Generative AI Architect</h2>
+<div id="ai-strategies" hidden><label>Commander strategy<select id="ai-strategy"></select></label><p id="ai-strategy-description" aria-live="polite"></p></div>
 <label>Playstyle<select id="ai-playstyle"><option value="">Use the commander’s natural plan</option><option>Balanced midrange</option><option>Synergy and value</option><option>Focused combo</option><option>Combat pressure</option><option>Interaction and control</option></select></label>
 <details><summary>Deck requirements</summary><label>Required land slots (optional)<input id="ai-land-count" type="number" min="0" max="99"></label><label><input id="ai-unique-lands" type="checkbox"> Require different names for all lands, including basics</label><label>Required Builder cards (one exact name per line)<textarea id="ai-locked"></textarea></label><label>Exclude exact card names (one per line)<textarea id="ai-excluded-cards"></textarea></label></details>
 <label>Preferences<textarea id="ai-preferences" rows="2" maxlength="1500"></textarea></label>
@@ -70,6 +71,27 @@ panel.innerHTML = `<h2>Generative AI Architect</h2>
 <p id="ai-lab-status" role="status"></p><div id="ai-lab-results"></div>
 </section>`;
 $("architect-main").append(panel);
+let strategyCommander=null;
+function refreshStrategies(){
+  const select=$("ai-strategy"),override=$("ai-name").value.trim();
+  const visible=strategyCommander && $("ai-mode").value==="builder" && (!override || override.toLowerCase()===strategyCommander.name.toLowerCase());
+  $("ai-strategies").hidden=!visible;
+  const choice=strategyCommander?.strategies?.find(item=>item.name===select.value);
+  $("ai-strategy-description").textContent=choice?.play || (strategyCommander?.strategies?.length
+    ? "Pick a direction to see how it plays, or let Architect choose."
+    : "No specific direction recognized for this commander. You can use Playstyle or let Architect choose.");
+}
+window.addEventListener("commander-selected",({detail})=>{
+  if(strategyCommander?.id!==detail.id){
+    $("ai-strategy").replaceChildren(new Option("Let Architect choose",""),...(detail.strategies||[]).map(item=>new Option(item.name,item.name)));
+    $("ai-strategy").dispatchEvent(new Event("input",{bubbles:true}));
+  }
+  strategyCommander=detail;
+  refreshStrategies();
+});
+$("ai-strategy").addEventListener("change",refreshStrategies);
+$("ai-mode").addEventListener("change",refreshStrategies);
+$("ai-name").addEventListener("input",refreshStrategies);
 function architectBracket() {
   return Number($("bracket").value === "3+4" ? $("ai-builder-bracket").value : $("bracket").value);
 }
@@ -143,7 +165,7 @@ function params() {
   const common = {
     mode: $("ai-mode").value,
     excludedCards:names("ai-excluded-cards"),landCount:$("ai-land-count").value===""?null:Number($("ai-land-count").value),uniqueLands:$("ai-unique-lands").checked,
-    preferences: [$("ai-playstyle").value, $("ai-preferences").value].filter(Boolean).join(". "),
+    preferences: [($("ai-mode").value==="builder" && !$("ai-strategies").hidden && $("ai-strategy").value) ? $("ai-strategy").value+". "+$("ai-strategy-description").textContent : "", $("ai-playstyle").value, $("ai-preferences").value].filter(Boolean).join(". "),
     excludedStrategies: $("ai-exclusions").value,
   };
   return common.mode === "builder"
