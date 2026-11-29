@@ -217,3 +217,5 @@ The user has now supplied a 32,197-record Scryfall catalog and cached community/
 The functional-planning and paired-development baseline is documented in [functional deckbuilding](FUNCTIONAL_DECKBUILDING.md). Future extensions include more Oracle event patterns and opponent-aware playtest comparisons.
 
 Architect now surfaces optional strategy suggestions for recognized commander abilities. Additional mechanics can extend this catalog as coverage grows.
+
+Bundled combo examples are reserved for inventory review and rules checks. Keep recommendation retrieval independent of curated example IDs.

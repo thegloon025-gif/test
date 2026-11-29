@@ -1,3 +1,7 @@
+## 1.2.10 — Neutral combo discovery
+
+- Architect draws package examples and budget investment candidates from discovered records. Bundled rules evidence remains available during deck checks. Compact infinites no longer receive a dedicated prompt slot.
+
 ## 1.2.9 — Explore commander strategies
 
 - Selecting a commander surfaces optional play patterns in AI Architect. Each suggestion describes the plan and carries into the build alongside free-text preferences.

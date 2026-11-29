@@ -128,11 +128,6 @@ export function architectManaEvidence(commander, cards) {
 }
 const describe = architectCardRecord;
 export function architectRequest(p, catalog, variants = [], research = {}) {
-  variants = [
-    ...new Map(
-      [...variants, ...comboSupplement.variants].map((v) => [v.id, v]),
-    ).values(),
-  ];
   catalog = valuedCatalog(p, catalog);
   const x = context(p, catalog, variants);
   const evidence = architectEvidence({
@@ -144,7 +139,6 @@ export function architectRequest(p, catalog, variants = [], research = {}) {
     budget: x.policy?.effectiveMaximum ?? x.original.budget.ceiling,
     bracket: p.bracket,
     allowCompactCombosInBracket3: p.mode === "builder",
-    highlightVariantIds: comboSupplement.variants.map((v) => v.id),
   });
   let revision = null;
   if (p.revisionRequest || p.revisionDeck) {
@@ -200,7 +194,7 @@ export function architectRequest(p, catalog, variants = [], research = {}) {
     bracket: p.bracket,
     basicLandsOwned: p.basicLandsOwned !== false,
     ...(p.mode === "builder" ? {
-      cardReview: "Check every card against this commander and the other 99 cards. Verify colored and special mana, additional casting costs, and resources for the abilities you intend to use. Count sources of required colors, creatures, tokens, and counters using the actual printed text. Evaluate net card advantage after discard or cards given to opponents. Keep situational cards with a specific deck job and enough support. Replace unreliable cards when a legal, affordable alternative strengthens mana, access, interaction, protection, combo assembly or win conversion. Preserve supported combo packages and their prerequisites.",
+      cardReview: "Check every card against this commander and the other 99 cards. Verify colored and special mana, additional casting costs, and resources for the abilities you intend to use. Count sources of required colors, creatures, tokens, and counters using the actual printed text. Evaluate net card advantage after discard or cards given to opponents. Keep situational cards with a specific deck job and enough support. Replace unreliable cards when a legal, affordable alternative strengthens mana, access, interaction, protection, combo assembly or win conversion. Preserve the chosen strategy and its essential functions. Judge a combo by the same slot cost, reliability and contribution to that strategy as other packages.",
     } : {}),
     ...(p.mode === "builder" && Number(p.bracket) === 5 ? {
       competitivePlan: "Bracket 5 cEDH. Build for a competitive multiplayer field. Favor early untapped mana, cheap interaction on the stack, resilient card access, reliable tutors, and compact win routes with the pieces and resources to execute them. Use the commander where it contributes to that plan. Choose affordable functional substitutes for premium cards outside the budget, and describe any speed or resilience trade-offs."
@@ -291,14 +285,13 @@ export function architectRequest(p, catalog, variants = [], research = {}) {
       evidence.comboPackages.length || evidence.catalogChoices.length)
   ) {
     // Trim whole evidence units; never silently sever a combo's prerequisites.
-    if (evidence.comboPackages.length > 4) evidence.comboPackages.pop();
+    if (evidence.comboPackages.length) evidence.comboPackages.pop();
     else if (evidence.sourceStructures.length > 1)
       evidence.sourceStructures.pop();
     else if (evidence.functionalCandidates.length>4) evidence.functionalCandidates.pop();
     else if (evidence.records.length) evidence.records.pop();
     else if (evidence.sourceStructures.length) evidence.sourceStructures.pop();
     else if (evidence.packages.length) evidence.packages.pop();
-    else if (evidence.comboPackages.length) evidence.comboPackages.pop();
     else evidence.catalogChoices.splice(-16);
     evidence.contextTruncated = true;
     prompt=header+JSON.stringify(payload);
@@ -329,9 +322,11 @@ function parseResult(raw, mode) {
 }
 export function validateArchitectResult(p, raw, catalog, variants = [], {optimizeBudget=false,repairUnavailable=false,snapshot=null}={}) {
   try {
+    const discoveryVariants = variants;
+    // The bundled rules example may validate an inventory, but never seed a purchase.
     variants = [
       ...new Map(
-        [...variants, ...comboSupplement.variants].map((v) => [v.id, v]),
+        [...comboSupplement.variants, ...variants].map((v) => [v.id, v]),
       ).values(),
     ];
     catalog = valuedCatalog(p, catalog);
@@ -378,7 +373,7 @@ export function validateArchitectResult(p, raw, catalog, variants = [], {optimiz
       let budgetOptimization=null,cardQuality;
       if(optimize){
         const originalWins=assess(parsed.cards);
-        const investment=investArchitectBudget({commander:parsed.commander,cards:parsed.cards,catalog,variants,snapshot,
+        const investment=investArchitectBudget({commander:parsed.commander,cards:parsed.cards,catalog,variants:discoveryVariants,snapshot,
           bracket,ceiling,strategy:result.strategy,exclusions:p.excludedStrategies,preferences:p.preferences,verify:(cards,price,{provisional})=>{
             const required=checkListRequirements(p,parsed.commander,cards);
             if(required.length)return {valid:false,reason:required.join(' ')};

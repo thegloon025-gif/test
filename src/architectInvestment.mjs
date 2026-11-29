@@ -290,11 +290,12 @@ export function investArchitectBudget({commander,cards,catalog,variants=[],snaps
  const originalEvidence=deckEvidence(current);
  const native=new Set(originalEvidence.infrastructure.filter(row=>row.kind!=='tutor').map(row=>row.card));
  const notes=singletonName({name:[strategy?.engines,strategy?.winConversion].filter(x=>typeof x==='string').join('\n')});
- const protectedNames=new Set([...native,...originalInventory.details.flatMap(line=>line.pieces.map(piece=>piece.name))]
+ const finishes=originalInventory.details.filter(line=>line.directWin||line.delayedWin);
+ const protectedNames=new Set([...native,...finishes.flatMap(line=>line.pieces.map(piece=>piece.name))]
   .map(name=>singletonName({name})));
  // During repair, a template or supporting slot may be filled by a different
- // card. The full inventory check below must still resolve every original line.
- const supportNames=new Set(originalInventory.details.flatMap(line=>[
+ // card. The full inventory check below must still resolve the original finishes.
+ const supportNames=new Set(finishes.flatMap(line=>[
   ...line.templateMatches,...line.supportingCards.flatMap(support=>support.cards)
  ]).map(name=>singletonName({name})));
  const planJobs=['payoff','outlet','finisher'];
@@ -550,8 +551,8 @@ export function investArchitectBudget({commander,cards,catalog,variants=[],snaps
    const lostEvent=p.cuts.flatMap(c=>nativeEvents(c.card)).find(event=>!next.some(card=>nativeEvents(card).includes(event)));
    if(lostEvent){reject('Would remove the last printed '+lostEvent+' connection to the commander.');continue;}
    const combos=inventory(next);
-   if([...currentInventory.ids].some(id=>!combos.ids.has(id))){
-    reject('Would break a verified combo package.');continue;
+   if(currentInventory.details.some(line=>(line.directWin||line.delayedWin)&&!combos.ids.has(line.id))){
+    reject('Would remove an existing published finish.');continue;
    }
    if([...combos.forbidden].some(id=>!currentInventory.ids.has(id))){
     reject('Would introduce a combo excluded by the bracket or your preferences.');continue;

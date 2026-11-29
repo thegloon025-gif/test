@@ -129,7 +129,6 @@ export function architectEvidence({
   budget,
   bracket,
   allowCompactCombosInBracket3 = false,
-  highlightVariantIds = [],
   preferences = "",
 }) {
   const selectedBracket = Number(bracket);
@@ -203,10 +202,8 @@ export function architectEvidence({
         );
       }),
   );
-  // Distinct evidence channels: commander-required, compact lines, native packages,
-  // then source-only ideas. Numeric IDs never act as a global strategy ranking.
-  const highlighted = new Set(highlightVariantIds);
-  const comboGroups = [[], [], [], [], [], []];
+  // Group examples by their connection to the deck.
+  const comboGroups = [[], [], [], []];
   for (const v of comboCandidates
     .slice()
     .sort((a, b) => String(a.id).localeCompare(String(b.id)))) {
@@ -226,22 +223,8 @@ export function architectEvidence({
       nativeCount = v.uses.filter((u) =>
         native(byName.get(normalizedName(u.name)), plan),
       ).length;
-    const qty =
-      v.uses.reduce((n, u) => n + u.quantity, 0) +
-      v.templateRequirements.reduce((n, r) => n + r.quantity, 0);
-    comboGroups[
-      highlighted.has(v.id)
-        ? 0
-        : hasCommander
-          ? 1
-          : v.isInfinite && qty < 3 && nativeCount
-            ? 2
-            : nativeCount >= 2
-              ? 3
-              : nativeCount
-                ? 4
-                : 5
-    ].push(v);
+    const group = hasCommander ? 0 : nativeCount >= 2 ? 1 : nativeCount ? 2 : 3;
+    comboGroups[group].push(v);
   }
   const chosenCombos = [];
   for (let round = 0; chosenCombos.length < 8; round++) {
