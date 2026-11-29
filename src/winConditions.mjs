@@ -119,6 +119,8 @@ export function analyzeWinConditions(deck,{variants=[],snapshot=null,report=arch
   group.shared=essential(group).filter(c=>usage.get(c)>1);
  }
  const findings=unique(routes.map(r=>r.setupGap));
+ const attackLocks=deck.cards.filter(c=>/Creatures you control can.t attack\./i.test(c.oracle_text||''));
+ if(attackLocks.length)findings.push(attackLocks.map(c=>c.name).join(', ')+' prevents your creatures from attacking while on the battlefield. Plan a noncombat conversion or remove the restriction before declaring attackers.');
  const needs=groups.filter(g=>g.classification==='NEEDS PAYOFF'&&!wins.some(w=>w.variants.some(v=>
   g.variants.some(engine=>(engine.variantId===v.variantId||engine.cards.every(name=>v.cards.includes(name)))))));
  if(needs.length)findings.push('Missing conversion for '+needs[0].name+'. Look for an on-plan outlet that spends its mana colors or triggers on its repeated event.');

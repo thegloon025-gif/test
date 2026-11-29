@@ -1,3 +1,4 @@
+import {checkListRequirements} from './functionalPlan.mjs';
 import {oracleId,priceOf} from './cards.mjs';
 import {deckConstraintErrors,parseUpgradeDeck,upgradeDeck} from './deckUpgrader.mjs';
 import {applyBudgetValuation,budgetPolicy} from './budgetPolicy.mjs';
@@ -48,7 +49,7 @@ function deckDiff(original,next){
 }
 
 export function architectLab(p,{catalog,variants=[],snapshot=null}={}){
- const {trials,seed}=simulationSettings(p);
+ const {trials,seed,turnLimit}=simulationSettings(p);
  const bracket=Number(p.bracket);
  const policy=budgetPolicy(p);
  if(![3,4,5].includes(bracket))throw Error('Choose Bracket 3, 4 or 5 for the deck under review.');
@@ -68,7 +69,7 @@ export function architectLab(p,{catalog,variants=[],snapshot=null}={}){
   }
   const classified=combos.details.map(line=>({...line,classification:baseLines.get(line.id)}));
   const bracketIssue=targetBracket===3&&all.filter(card=>card.game_changer).length>3;
-  const {result,runs}=simulateArchitectSample({...parsed,combos:classified,assembly:queries.map(q=>q.choices)},{trials,seed,referenceCards});
+  const {result,runs}=simulateArchitectSample({...parsed,combos:classified,assembly:queries.map(q=>q.choices)},{trials,seed,turnLimit,referenceCards});
   queries.forEach(({group},i)=>{
    const row=group.variants.length===1&&result.combo.find(c=>c.id===group.variants[0].variantId&&
     c.pieces.length===group.variants[0].cards.length&&c.pieces.every(n=>group.variants[0].cards.includes(n)));
@@ -111,6 +112,7 @@ export function architectLab(p,{catalog,variants=[],snapshot=null}={}){
   const priceChange=original.price===null||next.price===null?null:(cents(next.price)-cents(original.price))/100;
   const assessment=assessArchitectRevision(originalRuns,runs);
   const issues=deckConstraintErrors(proposed.commander,proposed.cards,{bracket,catalog:priced,variants,...builderPolicy});
+  issues.push(...checkListRequirements(p,proposed.commander,proposed.cards));
   if(!next.withinBudget)issues.push('The candidate needs a fully priced list within the selected budget.');
   const lostFinish=lostWinPath(original.winConditions,next.winConditions);
   if(lostFinish)issues.push('The candidate loses a recognized finish: '+lostFinish.name+'.');

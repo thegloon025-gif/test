@@ -48,8 +48,24 @@ export function purchaseEstimate(cards,collection,{baseline=[],ownedBasics=true,
     if(original.get(id)>0){original.set(id,original.get(id)-1);continue;}
     if(stock.get(id)>0){stock.set(id,stock.get(id)-1);continue;}
     if(ownedBasics&&isBasic(c))continue;
-    const price=priceOf(isBasic(c)?{...c,basicLandValuation:'catalog'}:c);
+    const price=priceOf({...c,collectionOwned:false,basicLandValuation:'catalog'});
     if(price===null)missing.push(c.name);else cents+=Math.round(100*price);
   }
   return {cost:missing.length?null:cents/100,missing:[...new Set(missing)]};
+}
+
+export function purchaseLedger(cards,collection,{ownedBasics=true,possibleTransfers=[]}={}){
+ const fullValue=purchaseEstimate(cards,{enabled:false,rows:[]},{ownedBasics:false}).cost;
+ const paidBasis=purchaseEstimate(cards,{enabled:false,rows:[]},{ownedBasics}).cost;
+ const cost=purchaseEstimate(cards,collection,{ownedBasics}).cost;
+ const stock=availableCopies(collection);
+ for(const row of possibleTransfers){
+  if(!Number.isSafeInteger(row.quantity)||row.quantity<0)throw Error('Transfer quantity must be nonnegative.');
+  stock.set(row.id,(stock.get(row.id)||0)+row.quantity);
+ }
+ const scenario={enabled:true,rows:[...stock].map(([id,quantity])=>({id,quantity,reserved:0}))};
+ const conditionalCost=purchaseEstimate(cards,scenario,{ownedBasics}).cost;
+ const difference=(a,b)=>a===null||b===null?null:Math.round((a-b)*100)/100;
+ return {fullValue,cost,confirmedOwnedAllowance:difference(paidBasis,cost),ownedBasicAllowance:difference(fullValue,paidBasis),
+  conditionalAllowance:difference(cost,conditionalCost),conditionalCost,shippingIncluded:false};
 }

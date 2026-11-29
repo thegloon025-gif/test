@@ -1,3 +1,7 @@
+## 1.2.8 — Commander-specific functional analysis
+
+- Retrieve candidates from printed commander interactions, validate explicit land and card constraints, separate collection credits from gross value, and compare seeded mana development across a chosen turn horizon. See [functional deckbuilding](docs/FUNCTIONAL_DECKBUILDING.md) for scope and reproduction.
+
 ## 1.2.7 — One-click connected upgrades
 
 - Run the connected Architect directly from the Upgrader and export its combined, locally validated result. Per-package review and the original input remain available.

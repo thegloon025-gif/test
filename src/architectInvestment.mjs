@@ -1,3 +1,5 @@
+import {engineLinks} from './functionalPlan.mjs';
+import {manaRole} from './deckQuality.mjs';
 import {castHasSubtype,castHasType,isBasic,isLandSlot,landFaces,legalFor,oracleId,priceOf,trueColorlessSource} from './cards.mjs';
 import {exportCardName,singletonName} from './deckValidation.mjs';
 import {dependencyEvidence,oracleText,roleEvidence} from './roleEvidence.mjs';
@@ -263,6 +265,12 @@ export function investArchitectBudget({commander,cards,catalog,variants=[],snaps
   !(bansTurns&&/take (?:an|one|two|three) extra turns?/i.test(oracleText(card)))&&
   !(bansLandDenial&&/\b(?:destroy|exile) (?:all|each)[^.\n]*lands?\b/i.test(oracleText(card)));
  const {discover,onPlan,deckEvidence,inventory,assess,colors}=reviewContext(commander,variants,snapshot,bansCombos,bracket);
+ const links=new Map();
+ function nativeEvents(card){
+  if(!links.has(card))links.set(card,engineLinks(commander,card).map(l=>l.event));
+  return links.get(card);
+ }
+ const earlyRamp=card=>!isLandSlot(card)&&card.cmc<=2&&manaRole(card).effective;
  const originalInventory=inventory(current);
  const originalLand=landEvidence(current.filter(isLandSlot),discover,colors);
  const originalQuality=assess(current,originalInventory,originalLand);
@@ -480,6 +488,8 @@ export function investArchitectBudget({commander,cards,catalog,variants=[],snaps
    if(!missing.length||missing.length>2||missing.length===variant.uses.length||missing.some(use=>use.mustBeCommander||use.quantity!==1))continue;
    const adds=missing.map(use=>nameIndex.get(singletonName({name:use.name})));
    if(adds.some(row=>!row||row.land)||spellCuts.length<adds.length)continue;
+   if(variant.isInfinite&&!variant.results.some(result=>/win the game|each opponent|all opponents/i.test(result))&&
+    !adds.some(row=>nativeEvents(row.card).length))continue;
    const payoff=variant.results.some(result=>/win the game|each opponent|all opponents/i.test(result))?2.5:variant.isInfinite?1.4:0;
    if(!payoff)continue;
    for(let i=0;i<3;i++)addProposal('combos',adds,spellCuts.slice(i,i+adds.length),payoff+.1*adds.reduce((n,row)=>n+sumEffects(row),0));
@@ -534,6 +544,11 @@ export function investArchitectBudget({commander,cards,catalog,variants=[],snaps
     next.some(card=>dependencyEvidence(card,next).length>(priorDependencies.get(card)?.length||0))){
     reject('Would introduce an unsupported casting cost or strategy dependency.');continue;
    }
+   if(p.cuts.some(c=>earlyRamp(c.card))&&p.adds.filter(c=>earlyRamp(c.card)).length<p.cuts.filter(c=>earlyRamp(c.card)).length){
+    reject('Would reduce existing one- or two-mana acceleration.');continue;
+   }
+   const lostEvent=p.cuts.flatMap(c=>nativeEvents(c.card)).find(event=>!next.some(card=>nativeEvents(card).includes(event)));
+   if(lostEvent){reject('Would remove the last printed '+lostEvent+' connection to the commander.');continue;}
    const combos=inventory(next);
    if([...currentInventory.ids].some(id=>!combos.ids.has(id))){
     reject('Would break a verified combo package.');continue;

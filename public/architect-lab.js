@@ -11,7 +11,7 @@ const delta=(n,unit='')=>Number.isFinite(n)?(n>0?'+':'')+n+(unit?' '+unit:''):'U
 const measures=[
  ['Average lands on turn 4',x=>x.turns[3].lands,'landsTurnFour'],
  ['Average available mana on turn 4',x=>x.turns[3].mana,'manaTurnFour'],
- ['Commander cast by turn 10',x=>pct(x.commanderCastPct),'commanderCastPct'],
+ ['Commander cast by horizon',x=>pct(x.commanderCastPct),'commanderCastPct'],
  ['Average commander turn when cast',x=>norm(x.averageCommanderTurn),'averageCommanderTurn'],
  ['Average mana available after casting commander',x=>norm(x.averageManaAfterCommander),'averageManaAfterCommander'],
  ['Extra cards drawn per game',x=>x.averageExtraCardsDrawn,'extraCardsDrawn'],
@@ -47,13 +47,14 @@ function showDeck(root,deck,heading,open){
  if(heading!=='Original'){
   const wins=item('section');renderWinConditions(wins,deck.winConditions);root.append(wins);
  }
+ root.append(item('p',(out.assumptions||[]).join(' ')));
  const detail=item('details');detail.append(item('summary','Turn-by-turn development, combos and model coverage'));
- table(detail,['Turn','Lands','Available mana','Ramp seen','Draw seen','Tutor seen','Interaction seen'],
-  out.turns.map(row=>[row.turn,row.lands,row.mana,pct(row.rampSeenPct),pct(row.drawSeenPct),pct(row.tutorSeenPct),pct(row.interactionSeenPct)]));
+ table(detail,['Turn','Lands','Available mana','Ramp seen','Ramp cast by turn','Missed normal land play','Commander land-name threshold','Engine link seen','Draw seen','Tutor seen','Interaction seen'],
+  out.turns.map(row=>[row.turn,row.lands,row.mana,pct(row.rampSeenPct),pct(row.rampCastByTurnPct),pct(row.missedLandPlayPct),pct(row.commanderLandThresholdPct),pct(row.engineAccessPct),pct(row.drawSeenPct),pct(row.tutorSeenPct),pct(row.interactionSeenPct)]));
  detail.append(item('p','Mana curve, MV 0–7+ · '+Object.entries(out.manaCurve).map(([key,value])=>key+' = '+value).join(' · ')));
  detail.append(item('p','Modeled sources · '+out.supported.manaSources+' tap sources · '+out.supported.landSearch+' land-search spells · '+out.supported.landAuras+' land Auras · '+out.supported.doublers+' mana multipliers'+(out.supported.castUntapsLands?' · cast-triggered land untap':'')));
  detail.append(item('p','Commander cast estimate 95% interval · '+out.commanderCastInterval95.join('–')+'%'));
- if(out.combo.length)table(detail,['Line','Pieces seen by turn 10','Avg. turn seen','Modeled starting state','Avg. turn ready'],
+ if(out.combo.length)table(detail,['Line','Pieces seen by horizon','Avg. turn seen','Modeled starting state','Avg. turn ready'],
   out.combo.map(line=>[line.pieces.join(' + ') +(line.commander?' · commander involved':'')+(line.relationship?' · '+line.relationship:''),pct(line.piecesSeenPct),norm(line.averagePiecesTurn),pct(line.startingStatePct),norm(line.averageStartingStateTurn)]));
  for(const line of out.combo){
   const note=item('p',line.outcomes.join(' · ')+(line.requiredMana?' · starting mana '+line.requiredMana:'')+
@@ -69,7 +70,7 @@ export function renderArchitectLab(root,analysis,choose){
  root.replaceChildren();
  const {original,comparison:other,upgrade}=analysis;
  const open=analysis.ceiling===null;
- root.append(item('p',original.result.trials+' seeded goldfish trials per deck · seed '+original.result.seed+' · turn 10 horizon · '+(open?'Open budget':eur(analysis.ceiling)+' ceiling')));
+ root.append(item('p',original.result.trials+' seeded goldfish trials per deck · seed '+original.result.seed+' · horizon '+original.result.turnLimit+' turns · '+(open?'Open budget':eur(analysis.ceiling)+' ceiling')));
  root.append(item('p','Commander uses a free first London mulligan, then up to two paid mulligans. Goldfish models own turns, card access and supported payments. Opponents, combat, tutor decisions, most triggers, and combo execution are outside this model.'));
  if(analysis.snapshotStatus==='stale')root.append(item('p','Combo matching used a saved Spellbook snapshot.'));
  if(analysis.snapshotStatus==='unavailable')root.append(item('p','The Spellbook snapshot was unavailable. Only saved variant definitions were checked.'));

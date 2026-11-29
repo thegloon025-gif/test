@@ -14,3 +14,5 @@ Read `CODEX_HANDOFF.md`, `README.md`, `docs/ROADMAP.md`, and `CHANGELOG.md` befo
 - Do not scrape EDHREC's frontend JSON for competitive product use without proper permission, nor circumvent Archidekt/Moxfield/Cardmarket or evaluator restrictions.
 - Don't hardcode Ulalek. Regression-test a varied commander set and B3 vs B4 outputs. Update changelog and roadmap for substantive work.
 - When assigned implementation, actually edit source, add regression tests, run them, and summarize changed files/results/remaining limitations. Ask only for missing essential data.
+
+Consult [functional deckbuilding](docs/FUNCTIONAL_DECKBUILDING.md) when changing commander evidence, ownership accounting or goldfish assumptions. Run the paired fixture when changing simulation semantics.

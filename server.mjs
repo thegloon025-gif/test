@@ -1,7 +1,7 @@
 import {playerStore} from './src/playerStore.mjs';
 import {playerAction} from './src/playerLibrary.mjs';
 import {canonicalDeck} from './src/playerDecks.mjs';
-import {collectionCatalog,availableCopies,purchaseEstimate} from './src/playerCollection.mjs';
+import {collectionCatalog,availableCopies,purchaseLedger,purchaseEstimate} from './src/playerCollection.mjs';
 import {randomBytes} from 'node:crypto';
 import {createPlanOnly,safePlanError} from './src/planOnly.mjs';
 import {loadOfficialChatGPT} from './src/chatgptSdk.mjs';
@@ -70,11 +70,12 @@ async function architectInputs(p,{useCollection=true}={}){
  const library=await readComboLibrary();return {inventory,market:cards,cards:useCollection?collectionCatalog(cards,inventory):cards,variants:library.flatMap(e=>e.variants),research:{decks:community}};
 }
 function purchaseSummary(list,inventory,basicLandsOwned){
- return {cost:purchaseEstimate(list,inventory,{ownedBasics:basicLandsOwned}).cost,
-  fullValue:purchaseEstimate(list,{enabled:false,rows:[]},{ownedBasics:false}).cost};
+ return purchaseLedger(list,inventory,{ownedBasics:basicLandsOwned});
 }
 function validateForPlayer(p,result,x,options){
  const deck=validateArchitectResult(p,result,x.cards,x.variants,options);
+ if(deck.valid)deck.policyEvidence={source:'Local Scryfall paper legality and Game Changer records',catalogUpdatedAt:state.meta?.updatedAt||null,
+  scope:'Local configured bracket checks. Current official bracket status is unverified.'};
  if(deck.valid&&deck.mode==='builder'&&x.inventory.enabled){
   const parsed=parseUpgradeDeck(deck.deck,x.market);
   if(parsed.commander&&!parsed.errors.length)deck.collectionPurchases=purchaseSummary([parsed.commander,...parsed.cards],x.inventory,p.basicLandsOwned!==false);

@@ -39,6 +39,10 @@ export function battlefieldSources(board,turn){
   const matching=attached.filter(a=>a.matching).reduce((n,a)=>n+a.units,0);
   const units=card.source.units*2**(allDoubles+(card.land?landDoubles:0))+(card.land?plus:0)+matching;
   const bonus=attached.filter(a=>!a.matching).flatMap(a=>Array(a.units).fill(a.color));
+  if(card.source.outputs){
+   const outputs=card.source.outputs.map(output=>[...Array(2**(allDoubles+(card.land?landDoubles:0))).fill(output).flat(),...Array((card.land?plus:0)+matching).fill(output[0]),...bonus]);
+   return [{id,options:card.source.options,units:outputs[0].length,outputs}];
+  }
   if(!bonus.length)return [{id,options:card.source.options,units}];
   const outputs=card.source.options.map(color=>[...Array(units).fill(color),...bonus]);
   return [{id,options:[...new Set([...card.source.options,...bonus])],units:units+bonus.length,outputs}];

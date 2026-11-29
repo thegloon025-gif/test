@@ -3,7 +3,7 @@
 const checks=[
  {label:'Mana available on turn 4',unit:'mana',minimum:.1,read:r=>r.seenByTurn[3].mana},
  {label:'Ramp played by turn 3',unit:'pp',minimum:2,read:r=>100*Number(r.rampTurn!==null&&r.rampTurn<=3)},
- {label:'Commander cast by turn 10',unit:'pp',minimum:2,read:r=>100*Number(r.commanderTurn!==null)},
+ {label:'Commander cast by horizon',unit:'pp',minimum:2,read:r=>100*Number(r.commanderTurn!==null)},
  {label:'Commander turn when both decks cast',unit:'turns',minimum:.25,lowerIsBetter:true,read:r=>r.commanderTurn},
  {label:'Mana left after casting when both decks cast',unit:'mana',minimum:.5,read:r=>r.commanderTurn===null?null:r.postCastMana},
  {label:'Extra cards drawn per game',unit:'cards',minimum:.1,read:r=>r.drawn},

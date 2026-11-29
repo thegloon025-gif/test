@@ -213,3 +213,5 @@ The user has now supplied a 32,197-record Scryfall catalog and cached community/
 - [ ] Calibrate tiered EN NM estimate against diverse verified per-card quotes before calling it predictive.
 - [ ] External real-Scryfall budget and EDHCheck/EDHPowerLevel validation after user refreshes printing provenance.
 - [ ] Build durable saved-deck history and in-app guided strategy-preserving upgrade flow.
+
+The functional-planning and paired-development baseline is documented in [functional deckbuilding](FUNCTIONAL_DECKBUILDING.md). Future extensions include more Oracle event patterns and opponent-aware playtest comparisons.

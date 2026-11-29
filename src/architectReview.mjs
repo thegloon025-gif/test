@@ -1,3 +1,4 @@
+import {functionalInventory} from './functionalPlan.mjs';
 /** Advisory only: hard validation runs first. No score, selector or model request. */
 import { buildCardJobLedger } from "./jobLedger.mjs";
 import { dependencyAnalysis } from "./functionalAblation.mjs";
@@ -277,6 +278,7 @@ export function architectFunctionalReview({ commander, cards, variants = [], cat
     dependencies,
     relations,
     manaInventory,
+    functionalInventory: functionalInventory(commander,cards),
     manaPolish: manaPolishReview({ commander, cards, catalog, budget, tolerance }),
     cardAccess: {
       persistent: [...new Set(persistentAccess.map((j) => j.card))],

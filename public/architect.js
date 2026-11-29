@@ -17,6 +17,7 @@ panel.className = "panel";
 panel.id = "chatgpt-architect";
 panel.innerHTML = `<h2>Generative AI Architect</h2>
 <label>Playstyle<select id="ai-playstyle"><option value="">Use the commander’s natural plan</option><option>Balanced midrange</option><option>Synergy and value</option><option>Focused combo</option><option>Combat pressure</option><option>Interaction and control</option></select></label>
+<details><summary>Deck requirements</summary><label>Required land slots (optional)<input id="ai-land-count" type="number" min="0" max="99"></label><label><input id="ai-unique-lands" type="checkbox"> Require different names for all lands, including basics</label><label>Required Builder cards (one exact name per line)<textarea id="ai-locked"></textarea></label><label>Exclude exact card names (one per line)<textarea id="ai-excluded-cards"></textarea></label></details>
 <label>Preferences<textarea id="ai-preferences" rows="2" maxlength="1500"></textarea></label>
 <label>Exclude strategies<textarea id="ai-exclusions" rows="2" maxlength="2000"></textarea></label>
 <label id="ai-builder-bracket-field" hidden>Bracket to inspect or import<select id="ai-builder-bracket"><option value="3">Bracket 3</option><option value="4">Bracket 4</option></select></label>
@@ -61,7 +62,7 @@ panel.innerHTML = `<h2>Generative AI Architect</h2>
 <section class="architect-lab">
 <h3>Deck analysis and comparison</h3>
 <div class="field-row"><label>Simulation trials<select id="ai-trials"><option>100</option><option>500</option><option selected>1000</option></select></label>
-<label>Random seed<input id="ai-seed" value="architect-v1" maxlength="100"></label></div>
+<label>Simulate through turn<input id="ai-horizon" type="number" min="6" max="20" value="10"></label><label>Random seed<input id="ai-seed" value="architect-v1" maxlength="100"></label></div>
 <label>Second decklist for comparison<textarea id="ai-comparison" rows="4" placeholder="Optional. Mark its commander with *CMDR*."></textarea></label>
 <div class="architect-actions"><button id="ai-simulate" type="button" disabled>Run simulation</button>
 <button id="ai-upgrade-pass" type="button" disabled>Request AI upgrade pass</button>
@@ -141,6 +142,7 @@ const names = (id) =>
 function params() {
   const common = {
     mode: $("ai-mode").value,
+    excludedCards:names("ai-excluded-cards"),landCount:$("ai-land-count").value===""?null:Number($("ai-land-count").value),uniqueLands:$("ai-unique-lands").checked,
     preferences: [$("ai-playstyle").value, $("ai-preferences").value].filter(Boolean).join(". "),
     excludedStrategies: $("ai-exclusions").value,
   };
@@ -153,6 +155,7 @@ function params() {
               revisionDeck: $("ai-result").value,
             }
           : {}),
+        locked:names("ai-locked"),
         commanderName:
           $("ai-name").value.trim() || $("commander-name").textContent,
         ...budgetSettings(architectBracket()),
@@ -559,7 +562,7 @@ $("ai-cancel").onclick = () => action(() => post("cancel", {}));
 function simulationInput(deck, settings) {
   const second=$("ai-comparison").value.trim();
   const partner=second?null:[...bracketResults.values()].find(row=>row.settings.bracket!==settings.bracket);
-  return {...settings, text:deck.deck, trials:Number($("ai-trials").value), seed:$("ai-seed").value,
+  return {...settings, text:deck.deck, trials:Number($("ai-trials").value), turnLimit:Number($("ai-horizon").value), seed:$("ai-seed").value,
     comparison:second||partner?.deck.deck||"",comparisonBracket:partner?.settings.bracket};
 }
 let analysisSequence=0, buildSettings;
@@ -605,7 +608,13 @@ async function showBuilt(deck,settings,{suggest=true}={}){
     $("ai-message").textContent+=" · €"+(deck.price-deck.budget).toFixed(2)+" over target, within the €"+deck.ceiling.toFixed(2)+" maximum";
     if(deck.strategy?.budgetDecisions)$("ai-message").textContent+=" · Architect’s budget reasoning: "+deck.strategy.budgetDecisions;
   }
-  if(deck.collectionPurchases)$("ai-message").textContent+=" · estimated new purchases "+(deck.collectionPurchases.cost===null?"unpriced":"€"+deck.collectionPurchases.cost.toFixed(2));
+  if(deck.collectionPurchases){
+    const ledger=deck.collectionPurchases;
+    const amounts=[["full deck",ledger.fullValue],["confirmed collection credit",ledger.confirmedOwnedAllowance],
+      ["owned basic lands",ledger.ownedBasicAllowance],["estimated purchases",ledger.cost]];
+    if(Number.isFinite(deck.ceiling)&&Number.isFinite(ledger.cost))amounts.push(["purchase headroom",deck.ceiling-ledger.cost]);
+    $("ai-message").textContent+=" · "+amounts.map(([label,value])=>label+" "+(Number.isFinite(value)?"€"+value.toFixed(2):"unknown")).join(" · ");
+  }
   if($("bracket").value==="3+4")$("ai-builder-bracket").value=String(settings.bracket);
   await runLab(deck,settings,{suggest});
 }
@@ -770,7 +779,7 @@ $("ai-download").onclick = () =>
 document.addEventListener("input", (event) => {
   if (
     event.target.matches("input,textarea,select") &&
-    !["ai-prompt", "ai-evidence", "ai-trials", "ai-seed", "ai-comparison", "ai-builder-bracket", "ai-optimize-import"].includes(event.target.id)
+    !["ai-prompt", "ai-evidence", "ai-trials", "ai-horizon", "ai-seed", "ai-comparison", "ai-builder-bracket", "ai-optimize-import"].includes(event.target.id)
   ) {
     revision++;
     validated = null;

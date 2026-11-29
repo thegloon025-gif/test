@@ -1,3 +1,4 @@
+import {planCandidates} from './functionalPlan.mjs';
 /** Bounded, typed retrieval for advisory prompts. No quality score or network IO. */
 import { strategyRelations } from "./strategyRelations.mjs";
 import { createHash } from "node:crypto";
@@ -493,7 +494,9 @@ export function architectEvidence({
   const requestText=normalizedName(preferences);
   const spells=ranked.filter(c=>!isLandSlot(c));
   const nativeSet=new Set(nativeCards);
+  const functionalCandidates=planCandidates(commander,eligible);
   const catalogChoices=[...new Set([
+    ...functionalCandidates.map(row=>byName.get(normalizedName(row.name))),
     ...ranked.filter(isBasic),
     ...ranked.filter(c=>requestText.includes(normalizedName(c.name))).slice(0,48),
     ...ranked.filter(isLandSlot).slice(0,48),
@@ -502,6 +505,7 @@ export function architectEvidence({
     ...spells.slice(0,96),...spells.filter(c=>priceOf(c)<=1).slice(0,72),
   ].map(c=>c.name))];
   return {
+    functionalCandidates,
     catalogChoices,
     schema: 1,
     commander: architectCardRecord(commander),
