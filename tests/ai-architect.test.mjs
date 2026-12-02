@@ -95,13 +95,40 @@ test("total budget tolerance applied exactly once", () => {
     false,
   );
 });
-test("model recommendations are previews, not accepted edits; original is immutable", () => {
+test("the 7% allowance accepts both reported drafts and enforces the final cent on export", () => {
+  for (const [bracket, total] of [[3,285.23],[4,285.37],[3,288.90],[4,288.91]]) {
+    const priced=catalog.map(card=>card===slow?{...card,prices:{eur:total-1}}:card);
+    const settings={...build,bracket,budget:270,budgetTolerance:"7%"};
+    const result=validateArchitectResult(settings,deck,priced);
+    assert.equal(result.valid,total<=288.90,JSON.stringify(result.issues));
+    if(result.valid){
+      assert.equal(result.price,total);
+      assert.equal(result.ceiling,288.90);
+      assert.equal(result.audit.count,100);
+    } else assert.equal(result.deck,undefined);
+    assert.equal(validateArchitectResult({...settings,budgetTolerance:0},deck,priced).valid,false);
+  }
+});
+test("Architect prompts distinguish the target, allowed euros and absolute ceiling",()=>{
+  const builder=architectRequest({...build,budget:270,budgetTolerance:"7%"},catalog);
+  assert.match(builder.prompt,/Aim for €270.00/);
+  assert.match(builder.prompt,/hard ceiling is €288.90/);
+  for(const [request,expected] of [[builder,18.9],[architectRequest({...upgrade,budgetTolerance:"7%"},catalog),2.8]]){
+    const payload=JSON.parse(request.prompt.slice(request.prompt.indexOf('\n')+1));
+    assert.equal(payload.tolerance,expected);
+  }
+});
+test("upgrader exports a validated combined list while preserving its source", () => {
   const before = JSON.stringify(catalog),
     raw = JSON.stringify({ packages: [{ cuts: ["Slow"], adds: ["Fast"] }] });
   const x = validateArchitectResult(upgrade, raw, catalog);
   assert.equal(x.valid, true);
   assert.equal(x.preview.budget.grossPurchaseCost, 4);
-  assert.equal(x.deck, undefined);
+  assert.match(x.archidektImport,/^1x Fast$/m);
+  assert.doesNotMatch(x.archidektImport,/^1x Slow$/m);
+  assert.equal(x.deck.split("\n").length,100);
+  assert.match(upgrade.text,/Slow/);
+  assert.equal(validateArchitectResult({...upgrade,locked:["Slow"]},raw,catalog).valid,false);
   assert.equal(JSON.stringify(catalog), before);
   assert.equal(
     validateArchitectResult({ ...upgrade, budget: 0 }, raw, catalog).valid,
@@ -189,4 +216,32 @@ test("model strategy explanation remains bounded advisory text, not execution ev
   assert.equal(x.strategy.direction, "Example");
   assert.equal(x.strategy.powerScore, undefined);
   assert.match(x.strategyEvidence, /no gameplay proof/);
+});
+
+test('Architect offers paper-legal names and rejects Alchemy, banned, off-color and unresolved choices',()=>{
+  const leader={...cmd,color_identity:['W','U','B']};
+  const make=(name,extra={})=>({...slow,id:name,name,...extra});
+  const malcolm=make('Malcolm, Keen-Eyed Navigator',{color_identity:['U'],games:['paper','arena'],legalities:{commander:'legal',alchemy:'legal'}});
+  const excluded=[
+    make("Kemba's Outfitter",{digital:true,games:['arena']}),
+    make('Arena exclusive',{games:['arena']}),
+    make('Alchemy-only card',{set_type:'alchemy'}),
+    make('A-Rebalanced Fixture'),
+    make('Banned Fixture',{legalities:{commander:'banned'}}),
+    make('Unknown Format',{legalities:{}}),
+    make('Professional Face-Breaker',{color_identity:['R']}),
+  ];
+  const records=[leader,land,malcolm,...excluded],p={...build,bracket:4};
+  const prompt=architectRequest(p,records).prompt;
+  const brief=JSON.parse(prompt.slice(prompt.indexOf('\n')+1)).deckbuildingBrief;
+  assert.ok(brief.catalogChoices.includes(malcolm.name));
+  for(const card of excluded)assert.ok(!JSON.stringify(brief).includes('"'+card.name+'"'),card.name);
+  const verify=name=>validateArchitectResult(p,deck.replace('1 Slow','1 '+name),records);
+  assert.equal(verify(malcolm.name).valid,true);
+  for(const name of [...excluded.map(c=>c.name),'Professional Face-Breaker Substitute Placeholder']){
+    const rejected=verify(name);
+    assert.equal(rejected.valid,false,name);
+    assert.equal(rejected.deck,undefined);
+  }
+  assert.equal(validateArchitectResult(p,deck,[{...leader,digital:true},land,slow]).valid,false);
 });

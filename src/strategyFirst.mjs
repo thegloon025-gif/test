@@ -1,3 +1,4 @@
+import {engineLinks} from './functionalPlan.mjs';
 /** v1.1 independent strategy-first deck construction.
  * Unlike the legacy constructor, candidates begin from a source-deck skeleton
  * or a local strategic archetype and independently select spells AND lands.
@@ -145,8 +146,8 @@ function candidatePlans(communityDecks,commander,bracket,enabled,requested,catal
 function buildOne({pool,commander,plan,bracket,budget,profile,entry,limits,commanderPrice,preferredCombos=[]}){
  const fitsSelectionLimits=createSelectionLimitChecker();
  const facts=pool.filter(c=>!isLandSlot(c)).map(c=>cardFacts(c,plan));
- const sorted=facts.map(f=>({...f,merit:merit(f,entry.style,{source:entry.source,style:entry.style.id})}))
-   .sort((a,b)=>b.merit-a.merit||byName(a.card,b.card));
+ const sorted=facts.map(f=>({...f,merit:merit(f,entry.style,{source:entry.source,style:entry.style.id}),connections:engineLinks(commander,f.card).length}))
+   .sort((a,b)=>b.merit-a.merit||b.connections-a.connections||byName(a.card,b.card));
  const landPool=pool.filter(isLandSlot).sort(byName);
  const basicMap=new Map(landPool.filter(isBasic).map(c=>[c.name,c]));
  const colors=(commander.color_identity||[]).filter(c=>COLORS.includes(c));

@@ -1,3 +1,4 @@
+import {allowanceEUR} from './budgetPolicy.mjs';
 /** Experimental, local, score-free and stateless. Never invokes production selection. */
 import {createHash} from 'node:crypto';
 import {oracleId,isCommander,isBasic,isLandSlot,legalFor,priceOf} from './cards.mjs';
@@ -16,7 +17,7 @@ const indices=new WeakMap();
 export function parseUpgradeDeck(text,catalog,{commanderId=null,allowOneShort=false}={}){
  if(typeof text!=='string'||text.length>100000)throw Error('Paste a decklist of at most 100 KB.');
  let lookup=indices.get(catalog);if(!lookup){lookup=new Map();for(const c of catalog)for(const alias of [c.name,...(c.card_faces||[]).map(f=>f.name)]){const n=normalizedName(alias),xs=lookup.get(n)||[];if(!xs.some(x=>key(x)===key(c)))xs.push(c);lookup.set(n,xs);}indices.set(catalog,lookup);}
- const rows=[],errors=[],marked=[];let section='main';
+ const rows=[],errors=[],marked=[];let section='main',unavailableSlot=null;
  for(const [i,raw] of text.split(/\r?\n/).entries()){
   let line=raw.trim();if(!line||line.startsWith('#')||line.startsWith('//'))continue;
   if(/^(?:\/\/\s*)?commander:?$/i.test(line)){section='commander';continue;}if(/^(?:deck|mainboard|main):?$/i.test(line)){section='main';continue;}
@@ -25,7 +26,11 @@ export function parseUpgradeDeck(text,catalog,{commanderId=null,allowOneShort=fa
   line=line.replace(/\*CMDR\*|\[(?:Commander|CMDR)\]/gi,'').trim();const m=line.match(/^(\d+)\s*x?\s+(.+?)$/i);if(!m){errors.push(`Line ${i+1}: expected quantity and card name.`);continue;}
   const n=Number(m[1]);if(n<1||n>100){errors.push(`Line ${i+1}: invalid quantity.`);continue;}
   let name=m[2].replace(/\s+\([A-Za-z0-9]+\)\s+[A-Za-z0-9★-]+(?:\s+\*F\*)?$/,'').replace(/\s+\*F\*$/,'');
-  let xs=lookup.get(normalizedName(name))||[];const exact=xs.filter(c=>normalizedName(c.name)===normalizedName(name));if(exact.length===1)xs=exact;if(xs.length!==1){errors.push(`Line ${i+1}: ${xs.length?'ambiguous identity':'unresolved card'}: ${name}`);continue;}
+  let xs=lookup.get(normalizedName(name))||[];const exact=xs.filter(c=>normalizedName(c.name)===normalizedName(name));if(exact.length===1)xs=exact;if(xs.length!==1){
+   errors.push(`Line ${i+1}: ${xs.length?'ambiguous identity':'unresolved card'}: ${name}`);
+   if(!xs.length&&n===1&&!marker&&!/[\[\]*]/.test(name))unavailableSlot={line:i+1,name};
+   continue;
+  }
   if(rows.length+n>100){errors.push('More than 100 physical cards.');continue;}for(let j=0;j<n;j++){rows.push(xs[0]);if(marker)marked.push(xs[0]);}
  }
  let commander=null;const candidates=[...new Map(rows.filter(isCommander).map(c=>[key(c),c])).values()];
@@ -36,7 +41,10 @@ export function parseUpgradeDeck(text,catalog,{commanderId=null,allowOneShort=fa
  const cards=rows.slice();if(commander)cards.splice(cards.indexOf(commander),1);
  if(rows.length!==100&&!(allowOneShort&&rows.length===99))errors.push(`Expected 100 cards, resolved ${rows.length}.`);
  if(commander){const s=validateCommanderSingleton(commander,cards);errors.push(...s.violations);for(const c of cards)if(!legalFor(c,commander))errors.push('Commander/color legality: '+c.name);}
- return {commander,cards,candidates:candidates.map(c=>({id:key(c),name:c.name})),errors:[...new Set(errors)],needsCommander:!commander&&candidates.length>1,originalText:text};
+ // Only an otherwise valid 100-card draft can exchange this single unresolved slot.
+ const markerMatches=!marked.length||(marked.length===1&&marked[0]===commander);
+ const repairable=allowOneShort&&commander&&markerMatches&&rows.length===99&&errors.length===1&&unavailableSlot;
+ return {commander,cards,...(repairable?{unavailableSlot}:{}),candidates:candidates.map(c=>({id:key(c),name:c.name})),errors:[...new Set(errors)],needsCommander:!commander&&candidates.length>1,originalText:text};
 }
 const exportText=(c,cards)=>[`${'1 '+exportCardName(c)} *CMDR*`,...cards.map(x=>'1 '+exportCardName(x))].join('\n');
 function manaProfile(c,commander){
@@ -61,9 +69,11 @@ export function deckConstraintErrors(commander,cards,{bracket,variants,catalog,a
 function value(commander,cards,catalog){const all=[commander,...cards],price=all.reduce((n,c)=>n+cents(c),0)/100,deck=withSelectedCards({deck:exportText(commander,cards),price,budget:price},commander,cards),audit=auditExportPricing(deck,commander,catalog);if(audit.anomalies.length||!audit.agreesWithGenerator||audit.count!==100||!audit.withinBudget)throw Error('Exact selected-printing audit failed.');return {value:price,audit,deck:deck.deck};}
 const recurringDraw=c=>(c.oracle_text||'').split('\n').some(l=>/^(?:\{[WUBRGC0-9]+\})+(?:, \{T\})?(?:, Pay [12] life)?(?:, Sacrifice (?:a|another) creature)?: (?:You gain [12] life and )?[Dd]raw (?:a|two) cards?\.$/.test(l));
 const protectedJob=j=>j.kind==='native:infrastructure'||j.kind==='recovery:zone-access'||j.kind==='payoff:death'||j.kind==='payoff:cast-pressure'||j.kind==='win:printed-outlet'||j.kind.startsWith('access:')&&j.sourceIsPersistent||j.provides.some(p=>p.kind==='token');
-export function upgradeDeck({text,commanderId,bracket=3,budget=40,budgetTolerance=0,owned=[],locked=[],accepted=[],customPackages=[],resaleEnabled=false,resaleCredit=0,compare=false}={},catalog,variants=[],{allowCompactCombosInBracket3=false}={}){
+export function upgradeDeck({text,commanderId,bracket=3,budget=40,budgetTolerance:allowance=0,owned=[],locked=[],accepted=[],customPackages=[],resaleEnabled=false,resaleCredit=0,compare=false}={},catalog,variants=[],{allowCompactCombosInBracket3=false,collectionNames=[]}={}){
  if(![2,3,4,5].includes(Number(bracket)))throw Error('Bracket must be 2–5.');bracket=Number(bracket);
- if(!Number.isFinite(budget)||budget<0||budget>100000||euro(budget)!==budget||![0,4].includes(budgetTolerance))throw Error('Upgrade budget must be EUR with at most two decimals; tolerance 0 or 4.');
+ if(!Number.isFinite(budget)||budget<0||budget>100000||euro(budget)!==budget)throw Error('Upgrade budget must be EUR with at most two decimals.');
+ const budgetTolerance=allowanceEUR(budget,allowance);
+ const ceiling=euro(budget+budgetTolerance);
  if(![owned,locked,accepted,customPackages].every(Array.isArray)||owned.length>100||locked.length>100||accepted.length>12||customPackages.length>8)throw Error('Bounded choices exceeded.');
  if(typeof resaleEnabled!=='boolean'||!Number.isFinite(resaleCredit)||resaleCredit<0||resaleCredit>100000||euro(resaleCredit)!==resaleCredit)throw Error('Invalid explicit resale credit.');
  const parsed=parseUpgradeDeck(text,catalog,{commanderId});if(parsed.errors.length||!parsed.commander)return {stage:'import',...parsed,cards:undefined,commander:undefined,errors:parsed.errors};
@@ -72,7 +82,7 @@ export function upgradeDeck({text,commanderId,bracket=3,budget=40,budgetToleranc
  const analysisDone=performance.now();
  const comboRows=combo.combinations.filter(c=>c.inventoryComplete),protectedNames=new Set([...locked.map(normalizedName),...comboRows.flatMap(r=>[...r.requirements.map(q=>normalizedName(q.name)),...(r.templateInventory.matches||[]).map(normalizedName)])]);
  for(const row of ledger.cards)if(row.jobs.some(protectedJob))protectedNames.add(normalizedName(row.card));
- const normalizedOwned=new Set(owned.map(normalizedName)),seenNames=new Set([commander,...cards].map(singletonName));
+ const normalizedOwned=new Set([...owned,...collectionNames].map(normalizedName)),seenNames=new Set([commander,...cards].map(singletonName));
  const safeCuts=cards.filter(c=>!isLandSlot(c)&&!isBasic(c)&&!protectedNames.has(singletonName(c))&&/Artifact/.test(c.type_line)&&!/Creature/.test(c.type_line)&&/\bAdd\b/.test(c.oracle_text||''));
  const pool=catalog.filter(c=>legalFor(c,commander)&&!seenNames.has(singletonName(c))&&priceOf(c)!==null&&manaProfile(c,commander)&&!isLandSlot(c)&&!/Creature/.test(c.type_line)&&typeof c.mana_cost==='string'&&c.mana_cost.length>0&&!/\{[XS]\}|\/P/.test(c.mana_cost));
  // Bounded lexicographic enumeration. No merit, weighted roles, popularity or price reward.
@@ -84,14 +94,14 @@ export function upgradeDeck({text,commanderId,bracket=3,budget=40,budgetToleranc
  }
  for(const cut of safeCuts.sort((a,b)=>a.name.localeCompare(b.name)).slice(0,12))for(const add of pool.sort((a,b)=>a.name.localeCompare(b.name)).slice(0,120)){
   const a=manaProfile(add,commander),b=manaProfile(cut,commander);if(!b)continue;const lower=(add.cmc??100)<(cut.cmc??100),untap=b?.tapped&&!a.tapped;
-  if(!normalizedOwned.has(singletonName(add))&&priceOf(add)>budget+budgetTolerance)continue;
+  if(!normalizedOwned.has(singletonName(add))&&priceOf(add)>ceiling)continue;
   if((add.cmc??100)<=(cut.cmc??0)&&(lower||untap)&&(!b||a.units>=b.units&&b.options.every(x=>a.options.includes(x))))propose([cut],[add],b?'Earlier supported mana deployment with the recognized output preserved; review additional lost Oracle abilities':'Optional ramp replacement: lower casting cost; old conditional output remains uncertain',b?'supported mana property; whole-deck improvement unverified':'unverified');
   if(proposals.length>=12)break;
  }proposals.splice(12);
  // A one-shot/persistent access tradeoff is an experiment, never an automatic superiority claim.
  proposals.splice(4);
  const oneShotCuts=cards.filter(c=>!protectedNames.has(singletonName(c))&&ledger.cards.find(r=>normalizedName(r.card)===singletonName(c))?.jobs.some(j=>j.kind.startsWith('access:')&&!j.sourceIsPersistent)).sort((a,b)=>Number(!/^Draw /.test(a.oracle_text||''))-Number(!/^Draw /.test(b.oracle_text||''))||a.name.localeCompare(b.name)).slice(0,8);
- const accessPool=catalog.filter(c=>legalFor(c,commander)&&!seenNames.has(singletonName(c))&&/Creature|Enchantment|Artifact/.test(c.type_line)&&recurringDraw(c)&&typeof c.mana_cost==='string'&&c.mana_cost.length>0&&priceOf(c)!==null&&(normalizedOwned.has(singletonName(c))||priceOf(c)<=budget+budgetTolerance)).sort((a,b)=>Number(!/^\{[^\n]*:.*draw/i.test(a.oracle_text||''))-Number(!/^\{[^\n]*:.*draw/i.test(b.oracle_text||''))||(a.cmc??100)-(b.cmc??100)||a.name.localeCompare(b.name)).slice(0,80);
+ const accessPool=catalog.filter(c=>legalFor(c,commander)&&!seenNames.has(singletonName(c))&&/Creature|Enchantment|Artifact/.test(c.type_line)&&recurringDraw(c)&&typeof c.mana_cost==='string'&&c.mana_cost.length>0&&priceOf(c)!==null&&(normalizedOwned.has(singletonName(c))||priceOf(c)<=ceiling)).sort((a,b)=>Number(!/^\{[^\n]*:.*draw/i.test(a.oracle_text||''))-Number(!/^\{[^\n]*:.*draw/i.test(b.oracle_text||''))||(a.cmc??100)-(b.cmc??100)||a.name.localeCompare(b.name)).slice(0,80);
  let evaluatedAccess=0;
  for(const cut of oneShotCuts){for(const add of accessPool){
   if(evaluatedAccess++>=40||proposals.length>=8)break;if((add.cmc??100)>(cut.cmc??0)+1)continue;
@@ -113,7 +123,7 @@ export function upgradeDeck({text,commanderId,bracket=3,budget=40,budgetToleranc
  for(const old of ledger.obligations.filter(o=>o.id.endsWith('|qualifying-input')&&o.status==='supported')){const next=afterLedger.obligations.find(o=>o.id===old.id);if(next?.status==='unsupported')errors.push('Disconnected existing supported strategy input: '+old.id);}
  const afterCombo=auditComboExecutions(variants,{commander,cards:result,catalog});for(const old of comboRows)if(!afterCombo.combinations.some(r=>r.id===old.id&&r.inventoryComplete))errors.push('Broken existing combo commitment: '+old.id);
  const added=result.filter(c=>!seenNames.has(singletonName(c))),removed=cards.filter(c=>!result.some(x=>key(x)===key(c))),gross=added.reduce((n,c)=>n+(normalizedOwned.has(singletonName(c))?0:cents(c)),0)/100;
- const credit=resaleEnabled&&removed.length?resaleCredit:0,net=Math.max(0,euro(gross-credit)),ceiling=euro(budget+budgetTolerance);if(net>ceiling)errors.push('Incremental purchase cost exceeds upgrade ceiling.');
+ const credit=resaleEnabled&&removed.length?resaleCredit:0,net=Math.max(0,euro(gross-credit));if(net>ceiling)errors.push('Incremental purchase cost exceeds upgrade ceiling.');
  const proposed=value(commander,result,catalog),delta=compareJobLedgers(ledger,afterLedger);
  const validationDone=performance.now(),goldfish=compare?{original:runGoldfish({commander,cards},{trials:16,seed:'upgrader-v1'}),proposed:runGoldfish({commander,cards:result},{trials:16,seed:'upgrader-v1'}),warning:'Conditional supported projections only; unknown native effects cannot be compared.'}:null;
  const knownPolicy=bracket===3&&allowCompactCombosInBracket3?'The local Bracket 3 check applies the Game Changer allowance.':

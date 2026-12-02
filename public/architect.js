@@ -1,3 +1,6 @@
+import {deckTxtFilename} from './deck-filename.js';
+import {localPost} from './local-api.js';
+import {renderWinConditions} from './win-conditions.js';
 import {renderArchitectLab} from "./architect-lab.js";
 import {postWithProgress} from './progress.js';
 import {budgetSettings} from './app.js';
@@ -5,7 +8,7 @@ import {budgetSettings} from './app.js';
 const $ = (id) => document.getElementById(id);
 let csrf = null,
   validated = null,
-  rawResult = null,
+  rawResult = null, editingDraft = null,
   revision = 0, running = false, canRequest = false, labResult = null;
 let quotaStopped = false, restoredDailyLimit = false;
 const bracketResults = new Map();
@@ -13,11 +16,13 @@ const panel = document.createElement("section");
 panel.className = "panel";
 panel.id = "chatgpt-architect";
 panel.innerHTML = `<h2>Generative AI Architect</h2>
+<div id="ai-strategies" hidden><label>Commander strategy<select id="ai-strategy"></select></label><p id="ai-strategy-description" aria-live="polite"></p></div>
 <label>Playstyle<select id="ai-playstyle"><option value="">Use the commander’s natural plan</option><option>Balanced midrange</option><option>Synergy and value</option><option>Focused combo</option><option>Combat pressure</option><option>Interaction and control</option></select></label>
+<details><summary>Deck requirements</summary><label>Required land slots (optional)<input id="ai-land-count" type="number" min="0" max="99"></label><label><input id="ai-unique-lands" type="checkbox"> Require different names for all lands, including basics</label><label>Required Builder cards (one exact name per line)<textarea id="ai-locked"></textarea></label><label>Exclude exact card names (one per line)<textarea id="ai-excluded-cards"></textarea></label></details>
 <label>Preferences<textarea id="ai-preferences" rows="2" maxlength="1500"></textarea></label>
 <label>Exclude strategies<textarea id="ai-exclusions" rows="2" maxlength="2000"></textarea></label>
 <label id="ai-builder-bracket-field" hidden>Bracket to inspect or import<select id="ai-builder-bracket"><option value="3">Bracket 3</option><option value="4">Bracket 4</option></select></label>
-<label><input id="ai-auto-pass" type="checkbox"> Automatically request one AI revision after simulating the first deck</label>
+<label><input id="ai-auto-pass" type="checkbox" checked> Automatically request one AI revision after simulating the first deck</label>
 <button id="ai-run" type="button" class="primary" disabled>Generate with AI Architect</button>
 <button id="ai-cancel" type="button">Cancel AI job</button>
 <p id="ai-message" role="status"></p><div id="ai-bracket-results" class="architect-actions"></div>
@@ -42,7 +47,7 @@ panel.innerHTML = `<h2>Generative AI Architect</h2>
 <button id="ai-copy" type="button">Copy AI deckbuilding request</button>
 <label>Manual prompt<textarea id="ai-prompt" rows="5" readonly></textarea></label>
 <label>Decklist or Architect result<textarea id="ai-result" rows="8"></textarea></label>
-<label><input id="ai-optimize-import" type="checkbox"> Look for upgrades within the budget after validating this list</label>
+<label><input id="ai-optimize-import" type="checkbox"> Optimize within budget and replace one unavailable main-deck card if needed</label>
 <button id="ai-import" type="button">Validate imported deck or result</button>
 </details>
 <details id="ai-advanced"><summary>Advanced Architect options</summary>
@@ -50,20 +55,43 @@ panel.innerHTML = `<h2>Generative AI Architect</h2>
 <label>Exact commander name (optional override)<input id="ai-name" type="text"></label>
 <label>Strategic revision request<textarea id="ai-revision" rows="2" maxlength="2000"></textarea></label>
 <button id="ai-review" type="button" disabled>Review packages in Experimental Upgrader</button>
-<div id="ai-functional-review" style="white-space:pre-wrap"></div><div id="ai-budget-review"></div><div id="ai-mana-polish"></div>
+<div id="ai-functional-review" style="white-space:pre-wrap"></div><div id="ai-budget-review"></div>
 <details><summary>Local validation evidence</summary><pre id="ai-evidence"></pre></details>
 <details><summary>Local usage history</summary><pre id="ai-history"></pre></details></details>
+<section id="ai-mana-polish"></section>
+<section id="ai-win-conditions" aria-live="polite"></section>
 <section class="architect-lab">
 <h3>Deck analysis and comparison</h3>
 <div class="field-row"><label>Simulation trials<select id="ai-trials"><option>100</option><option>500</option><option selected>1000</option></select></label>
-<label>Random seed<input id="ai-seed" value="architect-v1" maxlength="100"></label></div>
+<label>Simulate through turn<input id="ai-horizon" type="number" min="6" max="20" value="10"></label><label>Random seed<input id="ai-seed" value="architect-v1" maxlength="100"></label></div>
 <label>Second decklist for comparison<textarea id="ai-comparison" rows="4" placeholder="Optional. Mark its commander with *CMDR*."></textarea></label>
 <div class="architect-actions"><button id="ai-simulate" type="button" disabled>Run simulation</button>
 <button id="ai-upgrade-pass" type="button" disabled>Request AI upgrade pass</button>
-<button id="ai-download" type="button" disabled>Export validated deck TXT</button></div>
+<button type="button" id="ai-library" disabled>Open in deck library</button> <button id="ai-download" type="button" disabled>Export Archidekt TXT</button></div>
 <p id="ai-lab-status" role="status"></p><div id="ai-lab-results"></div>
 </section>`;
 $("architect-main").append(panel);
+let strategyCommander=null;
+function refreshStrategies(){
+  const select=$("ai-strategy"),override=$("ai-name").value.trim();
+  const visible=strategyCommander && $("ai-mode").value==="builder" && (!override || override.toLowerCase()===strategyCommander.name.toLowerCase());
+  $("ai-strategies").hidden=!visible;
+  const choice=strategyCommander?.strategies?.find(item=>item.name===select.value);
+  $("ai-strategy-description").textContent=choice?.play || (strategyCommander?.strategies?.length
+    ? "Pick a direction to see how it plays, or let Architect choose."
+    : "No specific direction recognized for this commander. You can use Playstyle or let Architect choose.");
+}
+window.addEventListener("commander-selected",({detail})=>{
+  if(strategyCommander?.id!==detail.id){
+    $("ai-strategy").replaceChildren(new Option("Let Architect choose",""),...(detail.strategies||[]).map(item=>new Option(item.name,item.name)));
+    $("ai-strategy").dispatchEvent(new Event("input",{bubbles:true}));
+  }
+  strategyCommander=detail;
+  refreshStrategies();
+});
+$("ai-strategy").addEventListener("change",refreshStrategies);
+$("ai-mode").addEventListener("change",refreshStrategies);
+$("ai-name").addEventListener("input",refreshStrategies);
 function architectBracket() {
   return Number($("bracket").value === "3+4" ? $("ai-builder-bracket").value : $("bracket").value);
 }
@@ -105,17 +133,18 @@ async function status() {
   if (x.models?.length) {
     const selected = $("ai-model").value;
     $("ai-model").replaceChildren(
+      new Option("Automatic · Sol draft / Astra review", "auto"),
       ...x.models.map((m) => new Option(m.displayName, m.slug)),
     );
-    $("ai-model").value = x.models.some((m) => m.slug === selected)
+    $("ai-model").value = selected === "auto" || x.models.some((m) => m.slug === selected)
       ? selected
-      : x.selectedModel || x.models[0].slug;
+      : x.selectedModel || "auto";
   }
   return x;
 }
 async function post(action, payload) {
   if (!csrf) await status();
-  const response = await fetch("/api/architect/" + action, {
+  const response = await localPost("/api/architect/" + action, {
       method: "POST",
       headers: {
         "Content-Type": "application/json",
@@ -135,7 +164,8 @@ const names = (id) =>
 function params() {
   const common = {
     mode: $("ai-mode").value,
-    preferences: [$("ai-playstyle").value, $("ai-preferences").value].filter(Boolean).join(". "),
+    excludedCards:names("ai-excluded-cards"),landCount:$("ai-land-count").value===""?null:Number($("ai-land-count").value),uniqueLands:$("ai-unique-lands").checked,
+    preferences: [($("ai-mode").value==="builder" && !$("ai-strategies").hidden && $("ai-strategy").value) ? $("ai-strategy").value+". "+$("ai-strategy-description").textContent : "", $("ai-playstyle").value, $("ai-preferences").value].filter(Boolean).join(". "),
     excludedStrategies: $("ai-exclusions").value,
   };
   return common.mode === "builder"
@@ -147,6 +177,7 @@ function params() {
               revisionDeck: $("ai-result").value,
             }
           : {}),
+        locked:names("ai-locked"),
         commanderName:
           $("ai-name").value.trim() || $("commander-name").textContent,
         ...budgetSettings(architectBracket()),
@@ -159,7 +190,7 @@ function params() {
         text: $("up-text").value,
         commanderId: $("up-commander").value || null,
         budget: Number($("up-budget").value),
-        budgetTolerance: $("up-tolerance").checked ? 4 : 0,
+        budgetTolerance: $("up-tolerance").checked ? "7%" : 0,
         bracket: Number($("up-bracket").value),
         pricingMode: $("up-pricing").value,
         owned: names("up-owned"),
@@ -172,6 +203,30 @@ function renderManaPolish(x, audit) {
   const root = $("ai-mana-polish");
   root.replaceChildren();
   if (!x.valid || x.mode !== "builder" || !audit) return;
+  const opening = audit.openingMana;
+  if (opening) {
+    const title = document.createElement("h3");
+    title.textContent = "Opening mana";
+    const risk = document.createElement("p");
+    risk.textContent = opening.forcedTappedPairFraction === null ? "Fewer than two land slots." :
+      "In opening sevens with exactly two land slots, both have a recognized forced tapped entry in " +
+      (100 * opening.forcedTappedPairFraction).toFixed(1) + "% of hands before mulligans.";
+    root.append(title, risk);
+    const breakdown = document.createElement("details");
+    const label = document.createElement("summary");
+    label.textContent = "Which early spells can these lands pay for?";
+    const scope = document.createElement("p");
+    scope.textContent = "Assumes the spell is available and you choose the better land order. Counts only printed mana costs, with one land drop per turn and life paid for shocklands. Each land-capable card counts as one land slot. " +
+      opening.modeledPairs + " of " + opening.pairs + " land pairs have modeled mana and entry rules. Other pairs and unlisted costs are not modeled.";
+    breakdown.append(label, scope);
+    for (const target of opening.costs) {
+      const row = document.createElement("p");
+      const result = opening.modeledPairs ? target.payablePairs + "/" + opening.modeledPairs + " modeled pairs" : "Not modeled";
+      row.textContent = "Turn " + target.turn + " · " + target.cost + " · " + result + " · " + target.cards.join(", ");
+      breakdown.append(row);
+    }
+    root.append(breakdown);
+  }
   const details = document.createElement("details");
   const heading = document.createElement("summary");
   heading.textContent = "Mana reliability and optional land-swap review (no AI call)";
@@ -355,11 +410,17 @@ function renderBudgetOptimization(report) {
     totals.append(group);
   }
   const summary = document.createElement("p");
-  const cardCount=report.initialCards===99?" (99 cards)":"";
+  const cardCount=report.initialCards===99?" (99 resolved cards)":"";
   summary.textContent = `Initial deck ${euros(report.initialEUR)}${cardCount}. ` +
     (open?"":`${report.utilizationPercent}% of the ceiling used. The ${report.targetPercent.join("–")}% range applies when upgrades improve the deck. `) +
     report.stopReason;
   root.append(heading, totals, summary);
+  if(report.unavailableCardReplacement){
+    const {line,name,replacement}=report.unavailableCardReplacement;
+    const note=document.createElement("p");
+    note.textContent=`Line ${line} · ${name} was unavailable in the local catalog. The validated deck fills that slot with ${replacement}.`;
+    root.append(note);
+  }
 
   const accepted = document.createElement("h4");
   accepted.textContent = `Accepted changes (${report.accepted.length})`;
@@ -402,12 +463,18 @@ function renderBudgetOptimization(report) {
 function show(x) {
   validated = x.valid ? x : null;
   $("ai-review").disabled = !x.valid || x.mode !== "upgrader";
-  $("ai-download").disabled = !x.valid || x.mode !== "builder";
-  $("ai-simulate").disabled = $("ai-download").disabled;
+  $("ai-library").disabled = !x.valid || x.mode !== "builder";
+  $("ai-download").disabled = !x.valid || !x.archidektImport;
+  $("ai-simulate").disabled = !x.valid || x.mode !== "builder";
   $("ai-message").textContent = x.valid
     ? x.warning ||
       "Locally validated advisory result. No changes accepted automatically."
     : (x.issues || ["Validation failed"]).join("\n");
+  if(x.valid && x.mode === "upgrader"){
+    const applied = x.packages.map(p => p.cuts.join(" + ") + " → " + p.adds.join(" + ")).join(" · ");
+    $("ai-message").textContent = "Upgraded deck ready · " + applied + " · New purchases €" +
+      x.preview.budget.grossPurchaseCost.toFixed(2) + ". Use Export Archidekt TXT below.";
+  }
   const review = x.functionalReview;
   $("ai-functional-review").textContent = review
     ? [
@@ -421,10 +488,11 @@ function show(x) {
         ),
       ].join("\n")
     : "";
+  renderWinConditions($("ai-win-conditions"),x.winConditions);
   renderBudgetReview(x);
   renderCardReview(x.cardQuality);
   renderBudgetOptimization(x.budgetOptimization);
-  renderManaPolish(x, x.ceiling===null?null:review?.manaPolish);
+  renderManaPolish(x, review?.manaPolish);
   $("ai-evidence").textContent = JSON.stringify(x, null, 2);
 }
 async function action(fn) {
@@ -490,6 +558,7 @@ $("ai-models").onclick = () =>
   action(async () => {
     const x = await post("models", {});
     $("ai-model").replaceChildren(
+      new Option("Automatic · Sol draft / Astra review", "auto"),
       ...x.models.map((m) => new Option(m.displayName, m.slug)),
     );
   });
@@ -515,7 +584,7 @@ $("ai-cancel").onclick = () => action(() => post("cancel", {}));
 function simulationInput(deck, settings) {
   const second=$("ai-comparison").value.trim();
   const partner=second?null:[...bracketResults.values()].find(row=>row.settings.bracket!==settings.bracket);
-  return {...settings, text:deck.deck, trials:Number($("ai-trials").value), seed:$("ai-seed").value,
+  return {...settings, text:deck.deck, trials:Number($("ai-trials").value), turnLimit:Number($("ai-horizon").value), seed:$("ai-seed").value,
     comparison:second||partner?.deck.deck||"",comparisonBracket:partner?.settings.bracket};
 }
 let analysisSequence=0, buildSettings;
@@ -530,6 +599,7 @@ async function runLab(deck, settings, {suggest=false, proposed}={}) {
     const outcome = await post("simulate", {...simulationInput(deck,settings),suggest,proposed});
     if (!current()) return;
     labResult=outcome;
+    renderWinConditions($("ai-win-conditions"),outcome.original.winConditions);
     renderArchitectLab($("ai-lab-results"),outcome,candidate => action(async()=>{
       if(!current()||!outcome.upgrade?.eligible||candidate!==outcome.upgrade.deck)return;
       const verified=await post("import",{...settings,result:candidate});
@@ -550,11 +620,23 @@ async function runLab(deck, settings, {suggest=false, proposed}={}) {
 }
 async function showBuilt(deck,settings,{suggest=true}={}){
   buildSettings=settings;
+  editingDraft=null;
   labResult=null;
   $("ai-result").value=JSON.stringify({deck:deck.deck,strategy:deck.strategy});
   $("ai-lab-results").replaceChildren();
   show(deck);
   $("ai-message").textContent="Bracket "+settings.bracket+" · validated 100-card deck · €"+deck.price.toFixed(2);
+  if(deck.ceiling>deck.budget&&deck.price>deck.budget){
+    $("ai-message").textContent+=" · €"+(deck.price-deck.budget).toFixed(2)+" over target, within the €"+deck.ceiling.toFixed(2)+" maximum";
+    if(deck.strategy?.budgetDecisions)$("ai-message").textContent+=" · Architect’s budget reasoning: "+deck.strategy.budgetDecisions;
+  }
+  if(deck.collectionPurchases){
+    const ledger=deck.collectionPurchases;
+    const amounts=[["full deck",ledger.fullValue],["confirmed collection credit",ledger.confirmedOwnedAllowance],
+      ["owned basic lands",ledger.ownedBasicAllowance],["estimated purchases",ledger.cost]];
+    if(Number.isFinite(deck.ceiling)&&Number.isFinite(ledger.cost))amounts.push(["purchase headroom",deck.ceiling-ledger.cost]);
+    $("ai-message").textContent+=" · "+amounts.map(([label,value])=>label+" "+(Number.isFinite(value)?"€"+value.toFixed(2):"unknown")).join(" · ");
+  }
   if($("bracket").value==="3+4")$("ai-builder-bracket").value=String(settings.bracket);
   await runLab(deck,settings,{suggest});
 }
@@ -588,6 +670,16 @@ $("ai-upgrade-pass").onclick = () => action(async () => {
   try{await requestRevision();}
   finally{running=false;}
 });
+$("up-auto").onclick = () => {
+  $("ai-mode").value = "upgrader";
+  updateArchitectBracket();
+  if ($("ai-run").disabled) {
+    $("up-status").textContent = "Connected AI is unavailable. " + $("ai-status").textContent;
+    return;
+  }
+  $("chatgpt-architect").scrollIntoView();
+  $("ai-run").click();
+};
 $("ai-run").onclick = () => action(async () => {
   if(running)return;
   const p=params(), rev=revision, autoPass=$("ai-auto-pass").checked;
@@ -597,7 +689,19 @@ $("ai-run").onclick = () => action(async () => {
   $("ai-upgrade-pass").disabled=true;
   bracketResults.clear();
   $("ai-bracket-results").replaceChildren();
-  const errors=[];
+  editingDraft=null;
+  const errors=[], drafts=new Map();
+  function openDraft(bracket,result){
+    editingDraft=result;
+    if($("bracket").value==="3+4")$("ai-builder-bracket").value=String(bracket);
+    labResult=null;
+    $("ai-lab-results").replaceChildren();
+    $("ai-lab-status").textContent="";
+    $("ai-upgrade-pass").disabled=true;
+    show(result);
+    $("ai-result").value=result.unvalidatedDraft;
+    $("ai-manual").open=true;
+  }
   try {
     for(const bracket of brackets){
       $("ai-message").textContent=p.mode==="builder"&&!p.revisionRequest
@@ -609,23 +713,26 @@ $("ai-run").onclick = () => action(async () => {
       catch(err){errors.push("B"+bracket+" · "+err.message);break;}
       if(rev!==revision){$("ai-message").textContent="Inputs changed during generation.";return;}
       if(!x.valid){
-        if(x.unvalidatedDraft){$("ai-result").value=x.unvalidatedDraft;$("ai-manual").open=true;}
+        if(x.unvalidatedDraft)drafts.set(bracket,x);
         errors.push("B"+bracket+" · "+(x.issues||["Validation failed."]).join(" | "));
         continue;
       }
-      if(x.mode==="upgrader"){show(x);return;}
+      if(x.mode==="upgrader"){buildSettings=settings;show(x);$("ai-download").scrollIntoView({block:"center"});return;}
       bracketResults.set(bracket,{deck:x,settings});
     }
     if(brackets.length>1){
-      for(const [bracket,{deck}] of bracketResults){
+      for(const bracket of brackets){
+        const result=bracketResults.get(bracket),draft=drafts.get(bracket);
+        if(!result&&!draft)continue;
         const button=document.createElement("button");
         button.type="button";
-        button.textContent="Bracket "+bracket+" · €"+deck.price.toFixed(2);
-        button.onclick=()=>{const row=bracketResults.get(bracket);return showBuilt(row.deck,row.settings);};
+        button.textContent=result?"Bracket "+bracket+" · €"+result.deck.price.toFixed(2):"Edit Bracket "+bracket+" draft";
+        button.onclick=()=>result?showBuilt(result.deck,result.settings):openDraft(bracket,draft);
         $("ai-bracket-results").append(button);
       }
     }
     const first=bracketResults.values().next().value;
+    if(!first&&drafts.size)openDraft(...drafts.entries().next().value);
     const pending=first?showBuilt(first.deck,first.settings):null;
     if(errors.length)$("ai-message").textContent=[first?$("ai-message").textContent:"",...errors].filter(Boolean).join(" · ");
     await pending;
@@ -650,10 +757,11 @@ $("ai-import").onclick = () =>
     const rev = revision;
     rawResult = $("ai-result").value;
     const settings=params();
-    const x = await post("import", { ...settings, result: rawResult, optimizeBudget: $("ai-optimize-import").checked });
+    const optimizeBudget=$("ai-optimize-import").checked;
+    const x = await post("import", { ...settings, result: rawResult, optimizeBudget, repairUnavailable:optimizeBudget });
     if (rev === revision) {
       if(x.valid&&x.mode==="builder")await showBuilt(x,settings);
-      else show(x);
+      else {buildSettings=settings;show(x);}
     }
   });
 $("ai-review").onclick = () => {
@@ -666,33 +774,47 @@ $("ai-review").onclick = () => {
   $("experimental-upgrader").querySelector("details").open = true;
   $("experimental-upgrader").scrollIntoView();
 };
+$("ai-library").onclick=()=>{
+  if(validated?.valid&&validated.mode==="builder")window.dispatchEvent(new CustomEvent('player-deck',{detail:{
+    text:validated.deck,bracket:buildSettings?.bracket,pricingMode:buildSettings?.pricingMode,ownedBasics:buildSettings?.basicLandsOwned,name:'Architect build'}}));
+};
 $("ai-download").onclick = () =>
   action(async () => {
-    if (!validated || validated.mode !== "builder" || labResult?.original.bracketIssue) return;
+    if (!validated || (validated.mode === "builder" && labResult?.original.bracketIssue)) return;
+    const source = validated;
+    const settings = buildSettings;
     const x = await post("import", {
-      ...buildSettings,
-      result: JSON.stringify({ deck: validated.deck }),
+      ...settings,
+      result: JSON.stringify(source.mode === "upgrader" ? {packages:source.packages} : {deck:source.deck}),
     });
+    if (source !== validated) return;
     if (!x.valid){show(x);return;}
     const url = URL.createObjectURL(
-        new Blob([x.deck + "\n"], { type: "text/plain" }),
+        new Blob([x.archidektImport + "\n"], { type: "text/plain;charset=utf-8" }),
       ),
       a = document.createElement("a");
     a.href = url;
-    a.download = "CommanderOracle-Architect-B"+buildSettings.bracket+".txt";
+    a.download = deckTxtFilename(x.deck, settings.bracket);
     a.click();
     setTimeout(() => URL.revokeObjectURL(url), 1000);
   });
 document.addEventListener("input", (event) => {
   if (
     event.target.matches("input,textarea,select") &&
-    !["ai-prompt", "ai-evidence", "ai-trials", "ai-seed", "ai-comparison", "ai-builder-bracket", "ai-optimize-import"].includes(event.target.id)
+    !["ai-prompt", "ai-evidence", "ai-trials", "ai-horizon", "ai-seed", "ai-comparison", "ai-builder-bracket", "ai-optimize-import"].includes(event.target.id)
   ) {
     revision++;
     validated = null;
     labResult = null;
-    bracketResults.clear();
-    $("ai-bracket-results").replaceChildren();
+    if(event.target.id==="ai-result"){
+      if(editingDraft)editingDraft.unvalidatedDraft=event.target.value;
+    }else{
+      editingDraft=null;
+      bracketResults.clear();
+      $("ai-bracket-results").replaceChildren();
+    }
+    $("ai-mana-polish").replaceChildren();
+    renderWinConditions($("ai-win-conditions"),null);
     renderCardReview(null);
     renderBudgetOptimization(null);
     $("ai-lab-results").replaceChildren();

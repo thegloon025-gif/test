@@ -1,4 +1,21 @@
+## Single-commander deck library
+
+- [x] One-click connected Upgrader with a combined Archidekt export.
+
+- [x] Persistent deck versions, branched upgrade budgets and role and win-path comparisons.
+- [x] Local CSV inventory with reservations, collection-aware purchase costs and budget search.
+- [x] Local bracket conflict explanations, reviewable swaps and four-turn opening-hand practice.
+
+## Precon upgrades
+
+- [x] Load bundled MTGJSON stock lists into the existing single-commander upgrade review.
+- [ ] Support products with multiple designated commanders in the Upgrader.
+
 ## Architect simulations (unreleased)
+
+- [x] Route connected drafts to Sol and reviews to Astra when available, preferring discovered High variants.
+
+- [x] Review two-land opening hands against actual early spell costs and consider affordable tempo upgrades across commanders.
 
 - [x] Primary Architect workflow, separate B3/B4 validation and individual TXT export.
 - [x] Bracket 5 cEDH builds, analysis and TXT export with a user-defined EUR ceiling.
@@ -8,8 +25,13 @@
 - [x] Recommend optional revisions from paired gameplay-model evidence and preserve the original when the improvement is inconclusive or regresses.
 - [x] Automatically review spare budget after generation, report supported upgrades with price reconciliation, and protect known combo packages.
 - [x] Review every card's supported costs and jobs in context. Apply affordable corrections to weak or unsupported slots and show the final per-card evidence.
+- [x] Supply verified paper Commander choices for AI substitutions and enforce the same format guards on selected cards.
+- [x] Recover one unavailable main-deck name in a generated draft and identify the validated replacement.
 - [x] Complete clean 99-card drafts and apply coordinated budget repairs before offering export.
+- [x] Check affordable equivalent spells and same-channel land tradeoffs against the original win lines. Keep separate editable drafts when both bracket checks fail.
 - [x] Include published two-card infinite lines in Bracket 3 combo analysis and allow validated lists to export.
+- [x] Explain final-deck win conditions, distinguish resource engines from lethal outlets, and measure access to grouped routes in the seeded trials.
+- [x] Account for mana amplifiers in combo setup, check alternate-win enablers, and show Repercussion damage thresholds for each player.
 - [ ] Extend supported triggered abilities, tutor decisions and combo execution checks. Gather multiplayer playtest evidence.
 
 ## Ranked discovery and combined generation (unreleased)
@@ -55,7 +77,7 @@ Last revised: 2026-10-24. Local, deterministic Commander generator: **no paid AI
   relationship reports, shared multi-role dependencies and capability guards.
 - [x] Preserve existing refinement starts and add a bounded opportunity for a
   screened source alternative; expose full audited alternatives and explanations.
-- [x] Explicit basics-owned pricing, strict default ceiling, opt-in €4 tolerance
+- [x] Explicit basics-owned pricing, strict default ceiling, opt-in 7% allowance
   and original-target regeneration with one application of tolerance.
 - [ ] Establish an objective winner among incomparable Wilhelt strategies;
   provisional legacy selection remains visible and is not power certification.
@@ -191,3 +213,9 @@ The user has now supplied a 32,197-record Scryfall catalog and cached community/
 - [ ] Calibrate tiered EN NM estimate against diverse verified per-card quotes before calling it predictive.
 - [ ] External real-Scryfall budget and EDHCheck/EDHPowerLevel validation after user refreshes printing provenance.
 - [ ] Build durable saved-deck history and in-app guided strategy-preserving upgrade flow.
+
+The functional-planning and paired-development baseline is documented in [functional deckbuilding](FUNCTIONAL_DECKBUILDING.md). Future extensions include more Oracle event patterns and opponent-aware playtest comparisons.
+
+Architect now surfaces optional strategy suggestions for recognized commander abilities. Additional mechanics can extend this catalog as coverage grows.
+
+Bundled combo examples are reserved for inventory review and rules checks. Keep recommendation retrieval independent of curated example IDs.

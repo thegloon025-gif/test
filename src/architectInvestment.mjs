@@ -1,4 +1,6 @@
-import {castHasSubtype,castHasType,isBasic,isLandSlot,landFaces,legalFor,oracleId,priceOf} from './cards.mjs';
+import {engineLinks} from './functionalPlan.mjs';
+import {manaRole} from './deckQuality.mjs';
+import {castHasSubtype,castHasType,isBasic,isLandSlot,landFaces,legalFor,oracleId,priceOf,trueColorlessSource} from './cards.mjs';
 import {exportCardName,singletonName} from './deckValidation.mjs';
 import {dependencyEvidence,oracleText,roleEvidence} from './roleEvidence.mjs';
 import {investmentEvidence,manaCapacity} from './packageInvestment.mjs';
@@ -6,6 +8,7 @@ import {analysis,planFor,synergy} from './mechanics.mjs';
 import {castabilityIssues} from './selectionPolicy.mjs';
 import {analyzeDiscoveryCombos,indexDiscoveryCombos} from './discoveryCombos.mjs';
 import {sourceStructureEvidence} from './sourceQuality.mjs';
+import {earlyLandSource,earlySpellCosts,pairPays} from './openingMana.mjs';
 import {landEntryEvidence} from './manaPolish.mjs';
 import {createArchitectCardReview} from './architectCardReview.mjs';
 import {BRACKETS} from './generator.mjs';
@@ -60,6 +63,32 @@ function landProfile(card){
  const utility=units>1||card.layout==='modal_dfc'||/^(?:Each|Other) lands? (?:is|are|you control have) /im.test(text)||
   /\{[^}]+\}[^:\n]*:\s*(?:draw|surveil|scry|exile target|destroy target|return target)/i.test(text);
  return {types,colors:[...colors],units,readiness,utility,fetch:fetchTypes(text)};
+}
+
+// Only exchange rules we can compare directly. This deliberately excludes
+// fetches, lands with other abilities, and cards with multiple playable faces.
+function simpleManaLand(row){
+ if(!row.land||row.card.card_faces?.length||row.landInfo.utility||row.landInfo.units!==1)return false;
+ const lines=landFaces(row.card)[0].oracle_text?.replaceAll(row.card.name,'This land').split('\n')||[];
+ return lines.length>0&&lines.every(line=>
+  /^\(?\{T\}: Add (?:\{[WUBRGC]\}(?:(?:, |,? or )\{[WUBRGC]\})*|one mana of any color in your commander's color identity)\.\)?$/i.test(line)||
+  /^This land enters tapped(?: unless you control (?:two or fewer other lands|two or more (?:other lands|opponents)))?\.$/i.test(line)||
+  /^As this land enters, you may pay 2 life\. If you don't, it enters tapped\.$/i.test(line));
+}
+
+// Keep land subtypes that the deck searches for or otherwise names (for example Gates).
+function keepsTempoTypes(cut, add, deckRules){
+ const [cardTypes, subtypes='']=cut.type_line.split('—');
+ const required=[...cardTypes.trim().split(/\s+/),...subtypes.trim().split(/\s+/).filter(type=>
+  landTypes.includes(type)||type&&(deckRules.has(type.toLowerCase())||deckRules.has(type.toLowerCase()+'s')))];
+ const available=add.type_line.split(/[\s—]+/);
+ return required.every(type=>available.includes(type));
+}
+
+function equivalentSpellKey(row){
+ const c=row.card;
+ if(row.land||c.card_faces?.length||!row.text||!['Instant','Sorcery'].includes(c.type_line))return null;
+ return JSON.stringify([c.type_line,c.mana_cost,c.cmc,[...(c.color_identity||[])].sort(),[...(c.colors||[])].sort(),row.text]);
 }
 
 function profile(card){
@@ -236,6 +265,12 @@ export function investArchitectBudget({commander,cards,catalog,variants=[],snaps
   !(bansTurns&&/take (?:an|one|two|three) extra turns?/i.test(oracleText(card)))&&
   !(bansLandDenial&&/\b(?:destroy|exile) (?:all|each)[^.\n]*lands?\b/i.test(oracleText(card)));
  const {discover,onPlan,deckEvidence,inventory,assess,colors}=reviewContext(commander,variants,snapshot,bansCombos,bracket);
+ const links=new Map();
+ function nativeEvents(card){
+  if(!links.has(card))links.set(card,engineLinks(commander,card).map(l=>l.event));
+  return links.get(card);
+ }
+ const earlyRamp=card=>!isLandSlot(card)&&card.cmc<=2&&manaRole(card).effective;
  const originalInventory=inventory(current);
  const originalLand=landEvidence(current.filter(isLandSlot),discover,colors);
  const originalQuality=assess(current,originalInventory,originalLand);
@@ -243,13 +278,26 @@ export function investArchitectBudget({commander,cards,catalog,variants=[],snaps
  let currentQuality=originalQuality;
  const finish=()=>({cards:current,report,quality:{...currentQuality.report,initialFindings,
   corrected:initialFindings.filter(entry=>!currentQuality.report.entries.some(row=>row.card===entry.card&&actionable(row))).length}});
- if(cards.length===99&&cap-initial>=0&&cap-initial<broadThreshold&&!initialFindings.length)return finish();
+ const tempoSources=new Map();
+ const tempoSource=card=>{
+  if(!tempoSources.has(card))tempoSources.set(card,earlyLandSource(card,commander));
+  return tempoSources.get(card);
+ };
+ const tempoCut=row=>row.land&&simpleManaLand(row)&&tempoSource(row.card)?.delayed;
+ const checkTempo=cards.some(card=>tempoCut(discover(card)))&&earlySpellCosts(commander,cards).length>0;
+ if(!checkTempo&&cards.length===99&&cap-initial>=0&&cap-initial<broadThreshold&&!initialFindings.length)return finish();
+ const deckRules=new Set([commander,...cards].flatMap(card=>(oracleText(card).toLowerCase().match(/[a-z]+/g)||[])));
  const originalEvidence=deckEvidence(current);
  const native=new Set(originalEvidence.infrastructure.filter(row=>row.kind!=='tutor').map(row=>row.card));
  const notes=singletonName({name:[strategy?.engines,strategy?.winConversion].filter(x=>typeof x==='string').join('\n')});
- const protectedNames=new Set([...native,...originalInventory.details.flatMap(line=>[
-  ...line.pieces.map(piece=>piece.name),...line.templateMatches,...line.supportingCards.flatMap(support=>support.cards)
- ])].map(name=>singletonName({name})));
+ const finishes=originalInventory.details.filter(line=>line.directWin||line.delayedWin);
+ const protectedNames=new Set([...native,...finishes.flatMap(line=>line.pieces.map(piece=>piece.name))]
+  .map(name=>singletonName({name})));
+ // During repair, a template or supporting slot may be filled by a different
+ // card. The full inventory check below must still resolve the original finishes.
+ const supportNames=new Set(finishes.flatMap(line=>[
+  ...line.templateMatches,...line.supportingCards.flatMap(support=>support.cards)
+ ]).map(name=>singletonName({name})));
  const planJobs=['payoff','outlet','finisher'];
  for(const card of cards){
   const entry=originalQuality.byCard.get(card);
@@ -293,10 +341,11 @@ export function investArchitectBudget({commander,cards,catalog,variants=[],snaps
   const options=pool.filter(row=>(!occupied.has(singletonName(row.card))||isBasic(row.card))&&
    (canAddGameChanger||!row.card.game_changer));
   const cuts=current.map(discover).filter(row=>!protectedNames.has(singletonName(row.card))&&
-   (!repairingBudget||!repairAdds.has(row.card)));
+   (repairingBudget?!repairAdds.has(row.card):!supportNames.has(singletonName(row.card))));
   const targeted=cuts.filter(row=>!row.land&&actionable(currentQuality.byCard.get(row.card)))
    .sort((a,b)=>severity[currentQuality.byCard.get(b.card).status]-severity[currentQuality.byCard.get(a.card).status]||stable(a,b));
-  if(!broadPass&&!targeted.length&&!repairingBudget&&!filling){
+  const tempoCuts=checkTempo&&!repairingBudget&&!filling?[...new Set(cuts.filter(tempoCut))]:[];
+  if(!tempoCuts.length&&!broadPass&&!targeted.length&&!repairingBudget&&!filling){
    if(currentQuality.report.entries.some(actionable))report.stopReason='Remaining findings concern cards kept in protected packages.';
    break;
   }
@@ -309,13 +358,80 @@ export function investArchitectBudget({commander,cards,catalog,variants=[],snaps
    sumEffects(currentQuality.byCard.get(a.card))+.08*onPlan(a.card).impact-
    sumEffects(currentQuality.byCard.get(b.card))-.08*onPlan(b.card).impact||b.mv-a.mv||stable(a,b)).slice(0,12);
   const targets=targeted.map(row=>'quality:'+oracleId(row.card));
-  const proposals=Object.fromEntries([...(repairingBudget&&!filling?['budget']:[]),...targets,...roles,'combos'].map(role=>[role,[]]));
-  const addProposal=(role,adds,remove,priority,repair=false)=>{
+  const proposals=Object.fromEntries([...(repairingBudget&&!filling?['budget','equivalent','landRepair']:[]),...targets,...roles,'combos'].map(role=>[role,[]]));
+  const addProposal=(role,adds,remove,priority,repair=false,tradeoff='',tempoReason='')=>{
    if(adds.length!==remove.length+Number(filling)||new Set(remove).size!==remove.length)return;
    if(adds.some((row,i)=>row===remove[i]))return;
    const delta=total(adds.map(row=>row.card))-total(remove.map(row=>row.card));
-   proposals[role].push({round,adds,cuts:remove,delta,priority,repair});
+   proposals[role].push({round,adds,cuts:remove,delta,priority,repair,tradeoff,tempoReason});
   };
+  const targetsByCost=earlySpellCosts(commander,current);
+  const otherSourceCounts=new Map();
+  function partnersOf(cut){
+   if(!otherSourceCounts.has(cut)){
+    const others=currentLands.slice();
+    others.splice(others.indexOf(cut),1);
+    const counts=new Map();
+    for(const other of others){
+     const source=tempoSource(other);
+     if(source)counts.set(source,(counts.get(source)||0)+1);
+    }
+    otherSourceCounts.set(cut,counts);
+   }
+   return otherSourceCounts.get(cut);
+  }
+  function paymentGain(target,before,after,partners){
+   let gain=0;
+   for(const [other,count] of partners)
+    gain+=count*(Number(pairPays(target,after,other))-Number(pairPays(target,before,other)));
+   return gain;
+  }
+  if(tempoCuts.length){
+   const readyOptions=options.filter(row=>row.land&&simpleManaLand(row)&&tempoSource(row.card)?.delayed===false);
+   for(const cut of tempoCuts){
+    const partners=partnersOf(cut.card);
+    for(const add of readyOptions){
+     if(!keepsTempoTypes(cut.card,add.card,deckRules)||
+      cost(add.card)-cost(cut.card)>remaining||
+      !cut.landInfo.colors.every(color=>add.landInfo.colors.includes(color))||
+      (trueColorlessSource(cut.card)&&!trueColorlessSource(add.card)))continue;
+     const before=tempoSource(cut.card),after=tempoSource(add.card);
+     const improved=targetsByCost.find(target=>paymentGain(target,before,after,partners)>0);
+     if(improved){
+      const priority=add.landInfo.readiness-cut.landInfo.readiness;
+      const reason='With a suitable second land, '+add.card.name+
+       ' opens a turn-'+improved.turn+' payment for '+improved.cards[0]+' ('+improved.cost+').';
+      addProposal('mana',[add],[cut],priority,false,'',reason);
+     }
+    }
+   }
+  }
+  if(repairingBudget&&!filling){
+   const spellsByRules=new Map(),simpleLands=options.filter(simpleManaLand);
+   for(const row of options){
+    const key=equivalentSpellKey(row);
+    if(!key)continue;
+    if(!spellsByRules.has(key))spellsByRules.set(key,[]);
+    spellsByRules.get(key).push(row);
+   }
+   for(const cut of new Set(cuts)){
+    if(cost(cut.card)<=0)continue;
+    for(const add of spellsByRules.get(equivalentSpellKey(cut))||[]){
+     if(cost(add.card)<cost(cut.card))addProposal('equivalent',[add],[cut],0,true);
+    }
+    if(!simpleManaLand(cut))continue;
+    const from=cut.landInfo;
+    for(const add of simpleLands){
+     const to=add.landInfo;
+     if(cost(add.card)>=cost(cut.card)||!from.colors.every(color=>to.colors.includes(color))||
+      !from.types.every(type=>to.types.includes(type))||trueColorlessSource(cut.card)&&!trueColorlessSource(add.card))continue;
+     const tradeoff=to.readiness<from.readiness
+      ?(landEntryEvidence(add.card).kind==='always-tapped'?add.card.name+' enters tapped.':
+       add.card.name+' has less reliable untapped mana.'):'';
+     addProposal('landRepair',[add],[cut],to.readiness-from.readiness,true,tradeoff);
+    }
+   }
+  }
   const landOptions=options.filter(row=>row.land&&row.landInfo.readiness>=.7&&
    (row.landInfo.fetch||row.landInfo.colors.some(color=>colors.includes(color))||filling&&row.landInfo.units>0));
   const landPriority=row=>row.landInfo.fetch?2.7:
@@ -373,6 +489,8 @@ export function investArchitectBudget({commander,cards,catalog,variants=[],snaps
    if(!missing.length||missing.length>2||missing.length===variant.uses.length||missing.some(use=>use.mustBeCommander||use.quantity!==1))continue;
    const adds=missing.map(use=>nameIndex.get(singletonName({name:use.name})));
    if(adds.some(row=>!row||row.land)||spellCuts.length<adds.length)continue;
+   if(variant.isInfinite&&!variant.results.some(result=>/win the game|each opponent|all opponents/i.test(result))&&
+    !adds.some(row=>nativeEvents(row.card).length))continue;
    const payoff=variant.results.some(result=>/win the game|each opponent|all opponents/i.test(result))?2.5:variant.isInfinite?1.4:0;
    if(!payoff)continue;
    for(let i=0;i<3;i++)addProposal('combos',adds,spellCuts.slice(i,i+adds.length),payoff+.1*adds.reduce((n,row)=>n+sumEffects(row),0));
@@ -410,6 +528,12 @@ export function investArchitectBudget({commander,cards,catalog,variants=[],snaps
    if(i>=evaluationsPerRound&&viable.some(item=>item.p.delta<=remaining))break;
    const reject=reason=>report.considered.push(receipt(p,'rejected',reason));
    if(!filling&&p.delta>remaining&&(!repairingBudget||p.delta>=0)){reject('Above the full-deck ceiling.');continue;}
+   if(!repairingBudget&&p.cuts.length===1&&p.cuts[0].land&&p.adds[0].land){
+    const cut=p.cuts[0].card,before=tempoSource(cut),after=tempoSource(p.adds[0].card);
+    if(before&&after&&targetsByCost.some(target=>paymentGain(target,before,after,partnersOf(cut))<0)){
+     reject('Fewer two-land openings could pay an existing early spell on time.');continue;
+    }
+   }
    const next=current.slice();
    for(const [i,cut] of p.cuts.entries())next[next.indexOf(cut.card)]=p.adds[i].card;
    if(filling)next.push(p.adds[0].card);
@@ -421,9 +545,14 @@ export function investArchitectBudget({commander,cards,catalog,variants=[],snaps
     next.some(card=>dependencyEvidence(card,next).length>(priorDependencies.get(card)?.length||0))){
     reject('Would introduce an unsupported casting cost or strategy dependency.');continue;
    }
+   if(p.cuts.some(c=>earlyRamp(c.card))&&p.adds.filter(c=>earlyRamp(c.card)).length<p.cuts.filter(c=>earlyRamp(c.card)).length){
+    reject('Would reduce existing one- or two-mana acceleration.');continue;
+   }
+   const lostEvent=p.cuts.flatMap(c=>nativeEvents(c.card)).find(event=>!next.some(card=>nativeEvents(card).includes(event)));
+   if(lostEvent){reject('Would remove the last printed '+lostEvent+' connection to the commander.');continue;}
    const combos=inventory(next);
-   if([...currentInventory.ids].some(id=>!combos.ids.has(id))){
-    reject('Would break a verified combo package.');continue;
+   if(currentInventory.details.some(line=>(line.directWin||line.delayedWin)&&!combos.ids.has(line.id))){
+    reject('Would remove an existing published finish.');continue;
    }
    if([...combos.forbidden].some(id=>!currentInventory.ids.has(id))){
     reject('Would introduce a combo excluded by the bracket or your preferences.');continue;
@@ -470,7 +599,10 @@ export function investArchitectBudget({commander,cards,catalog,variants=[],snaps
    changes.combos=Math.max(routeBenefit,manaOutlet&&manaRoute?1.4:0);
    changes.draw+=.75*Math.max(0,evidence.vector.independentDraw-currentEvidence.vector.independentDraw);
    changes.finish+=.5*(evidence.vector.threats-currentEvidence.vector.threats);
-   const losses=Object.keys(changes).filter(role=>changes[role]<-.4);
+   // Allow a small cumulative tempo cost only for an explicit equivalent-channel
+   // land substitution. Each earlier source, type and commander check still applies.
+   const tempoTradeoff=Boolean(p.tradeoff)&&land.value>=originalLand.value-1.5;
+   const losses=Object.keys(changes).filter(role=>changes[role]<-.4&&!(role==='mana'&&tempoTradeoff));
    if(losses.length){
     reject('Would weaken '+losses.map(role=>titles[role]).join(', ')+'.');continue;
    }
@@ -482,7 +614,8 @@ export function investArchitectBudget({commander,cards,catalog,variants=[],snaps
     return n+.5*Math.min(2,value);
    },0);
    const improvement=gain>0&&gain+restored>.35&&significant(changes).length;
-   if(!improvement&&!(p.repair&&gain>=-.28)){reject('No meaningful improvement to a supported deck function.');continue;}
+   const repairGain=tempoTradeoff?gain-.8*Math.min(0,changes.mana):gain;
+   if(!improvement&&!(p.repair&&repairGain>=-.28)){reject('No meaningful improvement to a supported deck function.');continue;}
    viable.push({p,next,changes,gain,restored,findings,improvement,land,quality,combos,evidence});
   }
   const resolved=row=>row.findings.reduce((n,entry)=>n+severity[entry.status],0);
@@ -512,7 +645,7 @@ export function investArchitectBudget({commander,cards,catalog,variants=[],snaps
    const reason=filling?'Fills the open slot and improves '+Object.keys(changes).join(', ')+'.'+routes:
     candidate.improvement?'Improves '+Object.keys(changes).join(', ')+' with supported deck functions preserved.'+routes:
     'Reduces the estimate while retaining supported deck functions.';
-   const entry=receipt(candidate.p,'accepted',reason+(corrected?' '+corrected:''),changes);
+   const entry=receipt(candidate.p,'accepted',reason+(candidate.p.tempoReason?' '+candidate.p.tempoReason:'')+(candidate.p.tradeoff?' '+candidate.p.tradeoff:'')+(corrected?' '+corrected:''),changes);
    if(filling||repairingBudget){
     repairSteps.push(entry);
     for(const row of candidate.p.adds)repairAdds.add(row.card);

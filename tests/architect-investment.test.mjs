@@ -160,7 +160,58 @@ test('Bracket 3 repairs a €522.43 draft under €450 when it takes more than o
  const blocked=verify([cheapRamp]);
  assert.equal(blocked.valid,false);
  assert.equal(blocked.deck,undefined);
- assert.match(blocked.issues[0],/exceeds.*450\.00 ceiling/);
+ assert.match(blocked.issues[0],/€522.43 exceeds.*450\.00 ceiling/);
+ assert.match(blocked.issues[0],/reached €479.18.*€29.18 over budget/);
+});
+
+// Prices are controlled fixtures. The two totals reproduce the reported overages.
+test('B3 repairs €285.23 by exchanging same-color lands, and reports the tapped-entry tradeoff',()=>{
+ const fast=card('Razorverge Thicket','Land','',0,
+  'This land enters tapped unless you control two or fewer other lands.\n{T}: Add {G} or {W}.',15.55,['G','W']);
+ const guildgate=card('Selesnya Guildgate','Land — Gate','',0,
+  'This land enters tapped.\n{T}: Add {G} or {W}.',.32,['G','W']);
+ const priced=catalog.map(c=>c===reservoir?{...c,prices:{eur:171.68}}:c);
+ const draft=deck.replace('13 Forest\n13 Plains\n12 Mountain','9 Forest\n9 Plains\n19 Mountain\n1 '+fast.name);
+ const verify=extras=>validateArchitectResult({...params,budget:270},JSON.stringify({deck:draft,strategy:{engines:vault.name}}),
+  [...priced,fast,...extras],[preserved],{optimizeBudget:true});
+ const repaired=verify([guildgate]);
+ assert.equal(repaired.valid,true,JSON.stringify(repaired.issues));
+ assert.equal(repaired.budgetOptimization.initialEUR,285.23);
+ assert.equal(repaired.price,270);
+ assert.equal(repaired.audit.count,100);
+ assert.deepEqual(repaired.budgetOptimization.accepted[0].adds,[guildgate.name]);
+ assert.match(repaired.budgetOptimization.accepted[0].reason,/enters tapped/i);
+ assert.equal(repaired.cardQuality.comboRoutes,1);
+ const missingWhite={...guildgate,id:'Green only',name:'Green only',oracle_text:'This land enters tapped.\n{T}: Add {G}.'};
+ assert.equal(verify([missingWhite]).valid,false);
+ const oneCentShort=verify([{...guildgate,prices:{eur:.33}}]);
+ assert.equal(oneCentShort.valid,false);
+ assert.equal(oneCentShort.deck,undefined);
+ assert.match(oneCentShort.issues[0],/reached €270.01.*€0.01 over budget/);
+});
+
+test('B4 repairs €285.37 with an equivalent token spell and honors an explicit exclusion',()=>{
+ const text='Create two 1/1 red Goblin creature tokens.';
+ const tokens=card("Krenko's Command",'Sorcery','{1}{R}',2,text,15.68,['R']);
+ const alternative=card('Dragon Fodder','Sorcery','{1}{R}',2,text,.31,['R']);
+ const priced=catalog.map(c=>c===reservoir?{...c,prices:{eur:172.24}}:c);
+ const draft=deck.replace('1 '+filler.at(-1).name,'1 '+tokens.name);
+ // The spell also fills a generic Spellbook hand prerequisite. The named
+ // combo pieces and the requirement must survive the exchange.
+ const needsSorcery={...preserved,prerequisites:['You have a sorcery card in hand with the mana to cast it.']};
+ const verify=excludedStrategies=>validateArchitectResult({...params,bracket:4,budget:270,excludedStrategies},
+  JSON.stringify({deck:draft,strategy:{engines:vault.name}}),[...priced,tokens,alternative],[needsSorcery],{optimizeBudget:true});
+ const repaired=verify('');
+ assert.equal(repaired.valid,true,JSON.stringify(repaired.issues));
+ assert.equal(repaired.budgetOptimization.initialEUR,285.37);
+ assert.equal(repaired.price,270);
+ assert.equal(repaired.audit.count,100);
+ assert.equal(repaired.cardQuality.comboRoutes,1);
+ assert.deepEqual(repaired.budgetOptimization.accepted[0].adds,[alternative.name]);
+ const blocked=verify(alternative.name);
+ assert.equal(blocked.valid,false);
+ assert.equal(blocked.deck,undefined);
+ assert.match(blocked.issues[0],/€15.37/);
 });
 
 test('Bracket 4 fills one missing slot with a priced legal card and leaves unresolved imports blocked',()=>{
@@ -186,6 +237,55 @@ test('Bracket 4 fills one missing slot with a priced legal card and leaves unres
  assert.equal(run(draft,{optimizeBudget:false}).valid,false);
 });
 
+test("B4 can replace one unavailable main-deck entry on line 42 with a validated catalog card",()=>{
+ const lines=deck.split('\n'),unavailable="Kemba's Outfitter";
+ lines[41]='1 '+unavailable;
+ const text=lines.join('\n');
+ const priced=[...catalog,card('Affordable Answer','Instant','{W}',1,'Exile target creature.',.28,['W'])];
+ const p={...params,bracket:4,budget:100};
+ const run=(draft,settings=p,opts={optimizeBudget:true,repairUnavailable:true})=>
+  validateArchitectResult(settings,draft,priced,[preserved],opts);
+ const result=run(text);
+ assert.equal(result.valid,true,JSON.stringify(result.issues));
+ assert.equal(result.audit.count,100);
+ assert.ok(result.price<=p.budget);
+ assert.equal(result.cardQuality.comboRoutes,1);
+ assert.ok(!result.deck.includes(unavailable));
+ assert.deepEqual(result.budgetOptimization.unavailableCardReplacement,
+  {line:42,name:unavailable,replacement:'Affordable Answer'});
+ assert.ok(result.deck.includes('1 Affordable Answer'));
+ const placeholder='Professional Face-Breaker Substitute Placeholder';
+ const badOptions=[{name:'Digital answer',digital:true},{name:'Banned answer',legalities:{commander:'banned'}}]
+  .map(extra=>({...priced.at(-1),...extra,id:extra.name,prices:{eur:0}}));
+ const nextDraft=deck.split('\n');
+ nextDraft[47]='1 '+placeholder;
+ const repaired=validateArchitectResult(p,nextDraft.join('\n'),[...priced,...badOptions],[preserved],
+  {optimizeBudget:true,repairUnavailable:true});
+ assert.equal(repaired.valid,true,JSON.stringify(repaired.issues));
+ assert.equal(repaired.audit.count,100);
+ assert.deepEqual(repaired.budgetOptimization.unavailableCardReplacement,
+  {line:48,name:placeholder,replacement:'Affordable Answer'});
+ assert.ok(run(text,p,{}).issues.includes('Line 42: unresolved card: '+unavailable));
+ assert.equal(run(text,{...p,preferences:'Keep '+unavailable}).valid,false);
+ assert.equal(run(text,{...p,revisionRequest:'Keep my plan'}).valid,false);
+ const ambiguous=[{id:'Split Alpha',name:'Split Alpha'},{id:'Split Beta',name:'Split Beta'}].map(c=>({
+  ...priced.at(-1),...c,card_faces:[{name:unavailable,type_line:'Instant'}]}));
+ assert.equal(validateArchitectResult(p,text,[...priced,...ambiguous],[preserved],
+  {optimizeBudget:true,repairUnavailable:true}).valid,false);
+ for(const bad of [text.replace('1 '+unavailable,'2 '+unavailable),
+  text.replace('1 '+unavailable,'1 '+unavailable+' *CMDR*'),
+  text.replace('1 '+unavailable,'Commander\n1 '+unavailable+'\nDeck'),
+  text.replace('1 '+unavailable,'1 '+unavailable+' [Sideboard]'),
+  text+'\n1 Another Unknown',text+'\n1 Forest',text+'\nMalformed row',
+  text.replace('1 '+filler.at(-1).name,'1 '+filler[0].name)]){
+  const rejected=run(bad);
+  assert.equal(rejected.valid,false);
+  assert.equal(rejected.deck,undefined);
+ }
+ const blocked=run(text,{...p,budget:5});
+ assert.equal(blocked.valid,false);
+ assert.ok(blocked.issues.includes('Line 42: unresolved card: '+unavailable));
+});
 test('Bracket 5 applies the range ceiling and supports a genuinely open price policy through analysis',()=>{
  const p={...params,bracket:5,budget:3000};
  const priced=catalog.map(c=>c===reservoir?{...c,prices:{eur:3511.98}}:c);
@@ -213,4 +313,28 @@ test('Bracket 5 applies the range ceiling and supports a genuinely open price po
  assert.equal(lab.original.price,uncapped.price);
  assert.equal(lab.ceiling,null);
  assert.equal(validateArchitectResult({...open,bracket:4},deck,priced,[preserved]).valid,false);
+});
+
+test('at the exact ceiling a ready dual opens an actual one-drop while retaining colors, utility and the combo',()=>{
+ const slow=card('Slow Practice Dual','Land','',0,'This land enters tapped.\n{T}: Add {G} or {W}.',1,['G','W']);
+ const utility={...slow,id:'Utility',name:'Utility',oracle_text:slow.oracle_text+'\n{3}, {T}: Draw a card.'};
+ const ready={...fastLand,prices:{eur:1}};
+ const higher={...ready,id:'Expensive',name:'Expensive',prices:{eur:1.01}};
+ const green=card('Practice Elf','Creature — Elf','{G}',1,'{T}: Add {G}.',.55,['G']);
+ const text=deck.replace('13 Forest','11 Forest\n1 '+slow.name+'\n1 '+utility.name).replace(filler[0].name,green.name);
+ const pool=[...catalog,slow,utility,green,higher];
+ const strict=validateArchitectResult(params,text,pool,[preserved]);
+ assert.equal(strict.valid,true);
+ const p={...params,budget:strict.price};
+ const run=extras=>validateArchitectResult(p,text,[...pool,...extras],[preserved],{optimizeBudget:true});
+ assert.deepEqual(run([]).budgetOptimization.accepted,[]);
+ const result=run([ready]);
+ assert.equal(result.valid,true,JSON.stringify(result.issues));
+ assert.equal(result.price,strict.price);
+ assert.equal(result.audit.count,100);
+ assert.deepEqual(result.budgetOptimization.accepted.map(row=>row.cuts),[[slow.name]]);
+ assert.deepEqual(result.budgetOptimization.accepted[0].adds,[ready.name]);
+ assert.match(result.budgetOptimization.accepted[0].reason,/turn-1 payment/);
+ assert.equal(result.cardQuality.comboRoutes,1);
+ assert.ok(result.functionalReview.manaPolish.openingMana.forcedTappedPairFraction < strict.functionalReview.manaPolish.openingMana.forcedTappedPairFraction);
 });

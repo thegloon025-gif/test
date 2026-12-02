@@ -126,8 +126,12 @@ test("source structures must match commander/bracket, actual size and catalog; n
   assert.equal(data.sourceStructures[0].source, source.key);
   assert.equal(data.score, undefined);
 });
-test("the Bracket 3 Builder prompt includes published compact combo evidence and its unknown timing", () => {
-  const b3 = payload(architectRequest(params(u), catalog)).deckbuildingBrief.comboPackages
+test("Builder only presents a rules example as a package when independently discovered", () => {
+  for(const preferences of ["","Graveyard toolbox","Focused combo"]){
+    const request=architectRequest({...params(u),preferences},catalog);
+    assert.deepEqual(payload(request).deckbuildingBrief.comboPackages,[]);
+  }
+  const b3 = payload(architectRequest(params(u), catalog, supplement.variants)).deckbuildingBrief.comboPackages
     .find((v) => v.id === "1988-5641");
   assert.ok(b3);
   assert.equal(b3.policy.allowedByKnownGate, true);

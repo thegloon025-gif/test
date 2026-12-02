@@ -1,3 +1,4 @@
+import {planCandidates} from './functionalPlan.mjs';
 /** Bounded, typed retrieval for advisory prompts. No quality score or network IO. */
 import { strategyRelations } from "./strategyRelations.mjs";
 import { createHash } from "node:crypto";
@@ -128,7 +129,7 @@ export function architectEvidence({
   budget,
   bracket,
   allowCompactCombosInBracket3 = false,
-  highlightVariantIds = [],
+  preferences = "",
 }) {
   const selectedBracket = Number(bracket);
   const reportCompactCombos = selectedBracket === 3 && allowCompactCombosInBracket3;
@@ -136,7 +137,8 @@ export function architectEvidence({
     eligible = unique(
       catalog.filter(
         (c) =>
-          legalFor(c, commander) &&
+          legalFor(c, commander) && !c.pricingWarning &&
+          (isBasic(c)||c.printing?.eligibleVersion===2||c.pricingMethod==='imported-en-nm-quote') &&
           priceOf(c) !== null &&
           priceOf(c) <= budget &&
           id(c) !== id(commander),
@@ -200,10 +202,8 @@ export function architectEvidence({
         );
       }),
   );
-  // Distinct evidence channels: commander-required, compact lines, native packages,
-  // then source-only ideas. Numeric IDs never act as a global strategy ranking.
-  const highlighted = new Set(highlightVariantIds);
-  const comboGroups = [[], [], [], [], [], []];
+  // Group examples by their connection to the deck.
+  const comboGroups = [[], [], [], []];
   for (const v of comboCandidates
     .slice()
     .sort((a, b) => String(a.id).localeCompare(String(b.id)))) {
@@ -223,22 +223,8 @@ export function architectEvidence({
       nativeCount = v.uses.filter((u) =>
         native(byName.get(normalizedName(u.name)), plan),
       ).length;
-    const qty =
-      v.uses.reduce((n, u) => n + u.quantity, 0) +
-      v.templateRequirements.reduce((n, r) => n + r.quantity, 0);
-    comboGroups[
-      highlighted.has(v.id)
-        ? 0
-        : hasCommander
-          ? 1
-          : v.isInfinite && qty < 3 && nativeCount
-            ? 2
-            : nativeCount >= 2
-              ? 3
-              : nativeCount
-                ? 4
-                : 5
-    ].push(v);
+    const group = hasCommander ? 0 : nativeCount >= 2 ? 1 : nativeCount ? 2 : 3;
+    comboGroups[group].push(v);
   }
   const chosenCombos = [];
   for (let round = 0; chosenCombos.length < 8; round++) {
@@ -484,7 +470,26 @@ export function architectEvidence({
       .map((name) => byName.get(normalizedName(name)))
       .filter(Boolean)
       .map((c) => ({ name: c.name, manaCost: c.mana_cost, eur: priceOf(c) }));
+  // Keep a name-only bench alongside detailed records, including basic lands
+  // and budget spells when a premium or off-color card cannot be used.
+  const ranked=eligible.slice().sort((a,b)=>(a.edhrec_rank??Infinity)-(b.edhrec_rank??Infinity)||
+    priceOf(a)-priceOf(b)||a.name.localeCompare(b.name));
+  const requestText=normalizedName(preferences);
+  const spells=ranked.filter(c=>!isLandSlot(c));
+  const nativeSet=new Set(nativeCards);
+  const functionalCandidates=planCandidates(commander,eligible);
+  const catalogChoices=[...new Set([
+    ...functionalCandidates.map(row=>byName.get(normalizedName(row.name))),
+    ...ranked.filter(isBasic),
+    ...ranked.filter(c=>requestText.includes(normalizedName(c.name))).slice(0,48),
+    ...ranked.filter(isLandSlot).slice(0,48),
+    ...ranked.filter(c=>isLandSlot(c)&&priceOf(c)<=1).slice(0,24),
+    ...spells.filter(c=>nativeSet.has(c)).slice(0,48),
+    ...spells.slice(0,96),...spells.filter(c=>priceOf(c)<=1).slice(0,72),
+  ].map(c=>c.name))];
   return {
+    functionalCandidates,
+    catalogChoices,
     schema: 1,
     commander: architectCardRecord(commander),
     needs: plan.needs,
@@ -513,7 +518,7 @@ export function architectEvidence({
       totalDiscoveredEngineRelationships: packages.length,
     },
     unknowns: [
-      "Retrieval is bounded and incomplete, never an exclusive allowed-card list; any exact legal catalog card may be proposed",
+      "Detailed evidence covers a subset of the eligible local catalog. catalogChoices supplies additional verified names.",
       "Inventory relationships do not certify executable combos, timing, recurring draw, lethal damage or wins",
       "Unknown commander grammar: " +
         JSON.stringify(plan.unsupportedCast || []),

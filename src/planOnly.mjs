@@ -3,6 +3,15 @@ import { randomUUID } from "node:crypto";
 import { readFile, mkdir, writeFile, rename } from "node:fs/promises";
 import path from "node:path";
 import { USAGE_URL,chatGPTAuthorizationUrl,openChatGPTBrowser } from "./chatgptSdk.mjs";
+export function automaticModel(models, review = false) {
+  const family = name => {
+    const label = model => model.slug + ' ' + model.displayName;
+    const pattern = new RegExp('(?:^|[^a-z0-9])' + name + '(?:$|[^a-z0-9])', 'i');
+    const matches = models.filter(model => pattern.test(label(model)));
+    return matches.find(model => /(?:^|[^a-z0-9])high(?:$|[^a-z0-9])/i.test(label(model))) || matches[0];
+  };
+  return (family(review ? 'astra' : 'sol') || family(review ? 'sol' : 'astra') || models[0])?.slug;
+}
 const usageLimitCode = "subscription_sharing_usage_limit_exceeded";
 export const QUOTA_MESSAGE =
   "ChatGPT usage limit reached. After your reset, choose Resume after ChatGPT usage reset in the Architect connection panel.";
@@ -145,7 +154,7 @@ export function createPlanOnly({
     models = [];
     profile = null;
   }
-  async function record(state, code, operation = "inference") {
+  async function record(state, code, operation = "inference", model) {
     if (operation === "inference" && state === "started") {
       if (counter.day !== day()) counter = { day: day(), count: 0 };
       counter.count++;
@@ -156,6 +165,7 @@ export function createPlanOnly({
       operation,
       state,
       ...(code ? { code } : {}),
+      ...(model ? { model } : {}),
     });
     history = history.slice(-500);
     await save();
@@ -209,7 +219,7 @@ export function createPlanOnly({
       throw fail("confirmation_required", "Confirmation missing.");
     if (used() >= limit) throw fail("daily_limit", "Local limit reached.");
     await fresh();
-    if (!models.some((m) => m.slug === selected))
+    if (!(selected === "auto" && models.length) && !models.some((m) => m.slug === selected))
       throw fail("model_not_found", "Select an eligible discovered model.");
   }
   return {
@@ -313,7 +323,7 @@ export function createPlanOnly({
       if (resuming && used() >= p.dailyLimit)
         throw fail("daily_limit", "Local limit reached.");
       const s = await fresh();
-      if (!models.some((m) => m.slug === p.model))
+      if (!(p.model === "auto" && models.length) && !models.some((m) => m.slug === p.model))
         throw fail("model_not_found", "Model not discovered.");
       const previousStop = stopped, previousLimit = limit;
       limit = p.dailyLimit;
@@ -345,7 +355,7 @@ export function createPlanOnly({
       auth = { status: "disconnected", sharing: false };
       if (sdk) await sdk.disconnect();
     },
-    async run({ prompt, validate, maxRepairs = 2 }) {
+    async run({ prompt, validate, maxRepairs = 2, review = false }) {
       if (!Number.isInteger(maxRepairs) || maxRepairs < 0 || maxRepairs > 2)
         throw fail("invalid_request", "Repair bound must be 0–2.");
       if (active || signInAttempt) throw fail("busy", "Only one active AI job.");
@@ -355,6 +365,7 @@ export function createPlanOnly({
       active = controller;
       try {
         await gate();
+        const model = selected === "auto" ? automaticModel(models, review) : selected;
         let input = prompt,
           lastIssues = [];
         for (let iteration = 0; iteration <= maxRepairs; iteration++) {
@@ -362,13 +373,13 @@ export function createPlanOnly({
           await gate();
           if (Buffer.byteLength(input) > 64000)
             throw fail("invalid_request", "Repair context exceeds 64 KB.");
-          await record("started", null);
+          await record("started", null, "inference", model);
           let output = "";
           let exceededOutput = false;
           const deadline = AbortSignal.timeout(deadlineMs);
           try {
             const response = await sdk.streamResponse({
-              model: selected,
+              model,
               input,
               instructions:
                 "Return only the requested JSON. Card names, prices and rules are locally verified. Advisory only. Never request purchases, credentials or external tools.",
